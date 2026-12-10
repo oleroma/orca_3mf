@@ -25,7 +25,7 @@ GAP_UNITS = 3.5
 # Rows of a list: tall enough for its six buttons (the list scrolls beyond)
 LIST_ROWS = 6
 # Width of the labels before the root folder fields, in UI units
-ROOT_LABEL_UNITS = 3.5
+ROOT_LABEL_UNITS = 5.0  # wide enough for "Settings from:" and "Combi preset:"
 # Gap between a project row's Build button and its fields, in UI units
 BUILD_BUTTON_GAP = 1.0
 
