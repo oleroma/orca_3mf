@@ -75,7 +75,7 @@ The line is snapped onto the part's surface within **Snap**, so one line serves 
 
 A **new** project takes its printer, process and filament settings from **Settings from**: any Orca project made for your printer. A project added to the list starts with the Settings from of the selected project, or that project's own file. Orca opens a project without settings as bare parts, without its plates, so Build refuses to write one.
 
-Build writes the project's own 3MF only when **Save in same folder** is ticked in the project box (it asks first when that file is already there, and the switch reads **Save in same folder (overwrite)** whenever that file is there). Without it, each Build writes into a `3mf_builds` folder next to the project, also when the project's 3MF does not exist yet: first under the project's own name (`GripV_parts.3mf`), then numbered (`GripV_parts_001.3mf`, `_002`, ...); old ones are left for you to delete.
+Build writes the project's own 3MF only when **Save in same folder** is ticked in the project box (it asks first when that file is already there, and the switch reads **Save in same folder (overwrite)** whenever that file is there). Without it, each Build writes into a `3mf_builds` folder in the 3MF root, below it in the project's folder (`3mf_builds/cap_plate/` for `cap_plate/x.3mf`; a project outside the root gets `3mf_builds` next to it), also when the project's 3MF does not exist yet: first under the project's own name (`GripV_parts.3mf`), then numbered (`GripV_parts_001.3mf`, `_002`, ...); old ones are left for you to delete.
 
 Build never reads the old 3MF: everything comes from the .blend. Import saved there:
 

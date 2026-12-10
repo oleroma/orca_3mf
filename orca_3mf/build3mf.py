@@ -122,9 +122,8 @@ class ProjectSpec:
         self.profiles_from = profiles_from  # the 3MF they were imported from, for the report
 
 
-def _numbered_builds(path, folder):
-    """(builds folder, project stem, {number: file name}) of a project's numbered builds."""
-    out_dir = os.path.join(os.path.dirname(os.path.abspath(path)), folder)
+def _numbered_builds(path, out_dir):
+    """(builds folder, project stem, {number: file name}) of a project's numbered builds in out_dir."""
     stem = os.path.splitext(os.path.basename(path))[0]
     pattern = re.compile(re.escape(stem) + r"_(\d+)\.3mf$", re.IGNORECASE)
     found = {}
@@ -135,19 +134,19 @@ def _numbered_builds(path, folder):
     return out_dir, stem, found
 
 
-def next_build_path(path, folder="3mf_builds"):
-    """The next build of a project: <its folder>/3mf_builds/<name>.3mf first, then <name>_001.3mf, _002, ...
+def next_build_path(path, out_dir):
+    """The next build of a project in its builds folder out_dir: <name>.3mf first, then <name>_001.3mf, _002, ...
     after the highest number there."""
-    out_dir, stem, found = _numbered_builds(path, folder)
+    out_dir, stem, found = _numbered_builds(path, out_dir)
     plain = os.path.join(out_dir, stem + ".3mf")
     if not found and not os.path.isfile(plain):
         return plain
     return os.path.join(out_dir, "%s_%03d.3mf" % (stem, max(found, default=0) + 1))
 
 
-def latest_build_path(path, folder="3mf_builds"):
-    """The newest build of a project, or None."""
-    out_dir, stem, found = _numbered_builds(path, folder)
+def latest_build_path(path, out_dir):
+    """The newest build of a project in its builds folder out_dir, or None."""
+    out_dir, stem, found = _numbered_builds(path, out_dir)
     if found:
         return os.path.join(out_dir, found[max(found)])
     plain = os.path.join(out_dir, stem + ".3mf")

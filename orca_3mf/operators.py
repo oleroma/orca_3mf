@@ -751,7 +751,8 @@ class ORCA_OT_overwrite(bpy.types.Operator):
     bl_label = "Save in same folder"
     bl_description = ("On: Build saves the project's 3MF itself, in its own folder, replacing the file when it is "
                       "there (overwrite). Off: Build never writes the project's 3MF; each Build saves the next "
-                      "numbered file into the 3mf_builds folder next to it")
+                      "numbered file into 3mf_builds in the 3MF root, below it in the project's folder "
+                      "(3mf_builds/cap_plate)")
     bl_options = {'UNDO', 'INTERNAL'}
 
     @classmethod
@@ -829,7 +830,7 @@ class ORCA_OT_update_from_3mf(bpy.types.Operator):
         scene = context.scene
         project = props.active_project(scene.orca_reload)
         path = props.project_path(scene, project)
-        latest = build3mf.latest_build_path(path)
+        latest = build3mf.latest_build_path(path, props.builds_dir(scene, project))
         start = latest or path
         if os.path.isfile(start):
             self.filepath = start

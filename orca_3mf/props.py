@@ -218,7 +218,7 @@ class OrcaProject(bpy.types.PropertyGroup):
         name="Save in same folder",
         description="On: Build saves the project's 3MF itself, replacing it when it is there. Off: Build never "
                     "writes the project's 3MF; "
-                    "each Build writes the next file into the 3mf_builds folder next to it "
+                    "each Build writes the next file into 3mf_builds in the 3MF root, below it in the project's folder "
                     "(project.3mf, then project_001.3mf, project_002.3mf, ...)")
     profiles: bpy.props.StringProperty(
         options={'HIDDEN'},
@@ -588,14 +588,31 @@ def set_spots(part, values):
             c.x, c.y, c.turn = spot
 
 
+BUILDS_FOLDER = "3mf_builds"
+
+
+def builds_dir(scene, project):
+    """The folder of a project's numbered builds: 3mf_builds in the 3MF root, then the project's folder below the
+    root (root/3mf_builds/cap_plate for root/cap_plate/x.3mf). A project outside the root: 3mf_builds next to it."""
+    root = os.path.normpath(project_root(scene))
+    folder = os.path.dirname(project_path(scene, project))
+    try:
+        rel = os.path.relpath(folder, root)
+    except ValueError:  # another drive
+        rel = os.pardir
+    if rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel):
+        return os.path.join(folder, BUILDS_FOLDER)
+    return os.path.normpath(os.path.join(root, BUILDS_FOLDER, rel))
+
+
 def build_path(scene, project):
     """Where Build writes the project: the 3MF itself when Save in same folder is on, else its next numbered build in
-    3mf_builds (also when the 3MF does not exist yet)."""
+    builds_dir (also when the 3MF does not exist yet)."""
     from . import build3mf
     path = project_path(scene, project)
     if project.overwrite:
         return path
-    return build3mf.next_build_path(path)
+    return build3mf.next_build_path(path, builds_dir(scene, project))
 
 
 # --------------------------------------------------------------------------

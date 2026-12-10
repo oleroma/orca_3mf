@@ -324,8 +324,8 @@ class OrcaTabTest(unittest.TestCase):
         self.add_part(copies=2)
         self.build()
         project.overwrite = False
-        self.build()  # 3mf_builds/GripV_parts.3mf
-        build = os.path.join(os.path.dirname(self.out()), "3mf_builds", "GripV_parts.3mf")
+        self.build()  # orca/3mf_builds/GripV/GripV_parts.3mf
+        build = os.path.join(self.dir, "orca", "3mf_builds", "GripV", "GripV_parts.3mf")
         # Moved in Orca: every item 5 mm to the right
         with zipfile.ZipFile(build) as z:
             entries = {n: z.read(n) for n in z.namelist()}
@@ -386,14 +386,25 @@ class OrcaTabTest(unittest.TestCase):
         project = self.add_project()
         project.overwrite = False
         self.add_part()
-        builds = os.path.join(os.path.dirname(self.out()), "3mf_builds")
+        # 3mf_builds in the 3MF root, then the project's folder (GripV)
+        builds = os.path.join(self.dir, "orca", "3mf_builds", "GripV")
         # The 3MF does not exist yet: the build still goes to 3mf_builds, under the plain name
-        self.assertIn("3mf_builds/GripV_parts.3mf (new build of", self.build().replace(os.sep, "/"))
+        self.assertIn("3mf_builds/GripV/GripV_parts.3mf (new build of", self.build().replace(os.sep, "/"))
         self.assertFalse(os.path.exists(self.out()))
         self.build()
         self.build()
         self.assertEqual(sorted(os.listdir(builds)), ["GripV_parts.3mf", "GripV_parts_001.3mf", "GripV_parts_002.3mf"])
         self.assertFalse(os.path.exists(self.out()))  # never written
+        self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.out()), "3mf_builds")))
+        # A project right in the root: 3mf_builds/<name>; one outside the root: 3mf_builds next to it
+        from bl_ext.orca_test.orca_3mf import props
+        root = bpy.context.scene.orca_reload.project_root
+        project.folder = ""
+        self.assertEqual(props.builds_dir(bpy.context.scene, project), os.path.join(root, "3mf_builds"))
+        project.folder = "../elsewhere"
+        self.assertEqual(props.builds_dir(bpy.context.scene, project),
+                         os.path.join(os.path.dirname(root), "elsewhere", "3mf_builds"))
+        project.folder = "GripV"
         # Turned on (the confirmation shows only when clicked): written in place again
         self.assertEqual(bpy.ops.orca_reload.overwrite(), {'FINISHED'})
         self.assertTrue(project.overwrite)
