@@ -216,8 +216,8 @@ class OrcaProject(bpy.types.PropertyGroup):
     plate_paths_was: bpy.props.BoolProperty(options={'HIDDEN'})  # what the parts' paths were written for
     overwrite: bpy.props.BoolProperty(
         name="Overwrite",
-        description="On: Build writes into the project's 3MF itself. Off: the 3MF is never changed once it "
-                    "exists; each Build writes the next file into the 3mf_builds folder next to it "
+        description="On: Build writes into the project's 3MF itself. Off: Build never writes the project's 3MF; "
+                    "each Build writes the next file into the 3mf_builds folder next to it "
                     "(project.3mf, then project_001.3mf, project_002.3mf, ...)")
     profiles: bpy.props.StringProperty(
         options={'HIDDEN'},
@@ -588,11 +588,11 @@ def set_spots(part, values):
 
 
 def build_path(scene, project):
-    """Where Build writes the project: the 3MF itself while it does not exist or Overwrite is on, else its next
-    numbered build in 3mf_builds."""
+    """Where Build writes the project: the 3MF itself when Overwrite is on, else its next numbered build in
+    3mf_builds (also when the 3MF does not exist yet)."""
     from . import build3mf
     path = project_path(scene, project)
-    if project.overwrite or not os.path.isfile(path):
+    if project.overwrite:
         return path
     return build3mf.next_build_path(path)
 

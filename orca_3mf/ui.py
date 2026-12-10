@@ -336,7 +336,6 @@ class VIEW3D_PT_orca_reload_projects(_OrcaPanel, bpy.types.Panel):
         row = draw_label_row(box, "STL folder:")
         row.prop(project, "stl_folder", text="", icon=ICONS['DIR'])
         row = draw_label_row(box, "Settings from:")
-        exists = os.path.isfile(props.project_path(scene, project))
         sub = row.row(align=True)
         sub.prop(project, "template", text="")
         sub.operator("orca_reload.browse_template", text="", icon=ICONS['DIR'])
@@ -361,7 +360,7 @@ class VIEW3D_PT_orca_reload_projects(_OrcaPanel, bpy.types.Panel):
         row = draw_label_row(box, "")
         row.operator("orca_reload.overwrite", text="Overwrite the 3MF", icon='CHECKBOX_HLT' if project.overwrite
                      else 'CHECKBOX_DEHLT', emboss=False)
-        if exists and not project.overwrite:
+        if not project.overwrite:
             draw_label_row(box, "").label(text="Builds go to 3mf_builds, numbered")
 
 

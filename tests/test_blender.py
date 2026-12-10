@@ -386,17 +386,19 @@ class OrcaTabTest(unittest.TestCase):
         project = self.add_project()
         project.overwrite = False
         self.add_part()
-        self.assertIn("(new)", self.build())  # the 3MF does not exist yet: written as the project itself
-        before = os.path.getmtime(self.out())
         builds = os.path.join(os.path.dirname(self.out()), "3mf_builds")
+        # The 3MF does not exist yet: the build still goes to 3mf_builds, under the plain name
         self.assertIn("3mf_builds/GripV_parts.3mf (new build of", self.build().replace(os.sep, "/"))
+        self.assertFalse(os.path.exists(self.out()))
         self.build()
         self.build()
         self.assertEqual(sorted(os.listdir(builds)), ["GripV_parts.3mf", "GripV_parts_001.3mf", "GripV_parts_002.3mf"])
-        self.assertEqual(os.path.getmtime(self.out()), before)  # never touched
+        self.assertFalse(os.path.exists(self.out()))  # never written
         # Turned on (the confirmation shows only when clicked): written in place again
         self.assertEqual(bpy.ops.orca_reload.overwrite(), {'FINISHED'})
         self.assertTrue(project.overwrite)
+        self.assertIn("(new)", self.build())
+        self.assertTrue(os.path.isfile(self.out()))
         self.assertIn("(rebuilt)", self.build())
 
     def test_reimport_keeps_links_and_marks_what_is_not_sure(self):

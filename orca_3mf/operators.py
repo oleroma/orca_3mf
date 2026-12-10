@@ -749,7 +749,7 @@ class ORCA_OT_relink(bpy.types.Operator):
 class ORCA_OT_overwrite(bpy.types.Operator):
     bl_idname = "orca_reload.overwrite"
     bl_label = "Overwrite"
-    bl_description = ("On: Build writes into the project's 3MF itself. Off: the 3MF is never changed once it exists; "
+    bl_description = ("On: Build writes into the project's 3MF itself. Off: Build never writes the project's 3MF; "
                       "each Build writes the next numbered file into the 3mf_builds folder next to it")
     bl_options = {'UNDO', 'INTERNAL'}
 
