@@ -748,9 +748,10 @@ class ORCA_OT_relink(bpy.types.Operator):
 
 class ORCA_OT_overwrite(bpy.types.Operator):
     bl_idname = "orca_reload.overwrite"
-    bl_label = "Overwrite"
-    bl_description = ("On: Build writes into the project's 3MF itself. Off: Build never writes the project's 3MF; "
-                      "each Build writes the next numbered file into the 3mf_builds folder next to it")
+    bl_label = "Save in same folder"
+    bl_description = ("On: Build saves the project's 3MF itself, in its own folder, replacing the file when it is "
+                      "there (overwrite). Off: Build never writes the project's 3MF; each Build saves the next "
+                      "numbered file into the 3mf_builds folder next to it")
     bl_options = {'UNDO', 'INTERNAL'}
 
     @classmethod
@@ -759,9 +760,10 @@ class ORCA_OT_overwrite(bpy.types.Operator):
 
     def invoke(self, context, event):
         project = props.active_project(context.scene.orca_reload)
-        if project.overwrite:
+        path = props.project_path(context.scene, project)
+        if project.overwrite or not os.path.isfile(path):
             return self.execute(context)
-        name = os.path.basename(props.project_path(context.scene, project))
+        name = os.path.basename(path)
         return context.window_manager.invoke_confirm(
             self, event, title="Overwrite %s?" % name,
             message="From now on Build changes %s directly. No backup is kept." % name, confirm_text="Overwrite",
