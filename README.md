@@ -20,7 +20,7 @@ The setup is saved in the .blend file. The tab is laid out like Combi Export: th
 | --- | --- |
 | Orca Projects | **STL root**: where the parts' paths start. Empty: Combi Export's root. **3MF root**: where the projects are saved, `../orca_slicer` by default. Next to it, **Import** (make a project from an Orca file) and **Build** (every ticked project). **Seams**: the width of the painted seam strip and how far a seam line may be from the surface. |
 | Info | The log of the last build or import, and a short guide. |
-| Projects | One row per 3MF file: its Build button, tick, name and folder. Below the list, the active project's STL folder, **Settings from**, **Update from 3MF**, **Combi preset** with **Update from Combi** (when Combi Export is installed), **Plate names are folders** and **Save in same folder** (shows **(overwrite)** when the project's 3MF is already there). |
+| Projects | One row per 3MF file: its Build button, tick, name and folder. Below the list, the active project's STL folder, **Settings from**, **Update from 3MF**, **Combi preset** with **Update from Combi** (when Combi Export is installed), **Plate names are folders** and **Save in same folder** (shows **(overwrite)**, ticked or not, when the project's 3MF is already there). |
 | Plates | One row per Orca plate: tick, number, name, **gap** and STL folder. |
 | Parts | One row per part: tick, name (as Orca lists it), copies, seam mark and STL path. A red path means the STL is not there. Below the list, the active part's **Up**, **Turn**, **Mirror**, **Seam** and **Copies** (open it for each copy's X, Y and Turn). |
 
@@ -75,7 +75,7 @@ The line is snapped onto the part's surface within **Snap**, so one line serves 
 
 A **new** project takes its printer, process and filament settings from **Settings from**: any Orca project made for your printer. A project added to the list starts with the Settings from of the selected project, or that project's own file. Orca opens a project without settings as bare parts, without its plates, so Build refuses to write one.
 
-Build writes the project's own 3MF only when **Save in same folder** is ticked in the project box (it asks first when that file is already there, and the switch then reads **Save in same folder (overwrite)**). Without it, each Build writes into a `3mf_builds` folder next to the project, also when the project's 3MF does not exist yet: first under the project's own name (`GripV_parts.3mf`), then numbered (`GripV_parts_001.3mf`, `_002`, ...); old ones are left for you to delete.
+Build writes the project's own 3MF only when **Save in same folder** is ticked in the project box (it asks first when that file is already there, and the switch reads **Save in same folder (overwrite)** whenever that file is there). Without it, each Build writes into a `3mf_builds` folder next to the project, also when the project's 3MF does not exist yet: first under the project's own name (`GripV_parts.3mf`), then numbered (`GripV_parts_001.3mf`, `_002`, ...); old ones are left for you to delete.
 
 Build never reads the old 3MF: everything comes from the .blend. Import saved there:
 

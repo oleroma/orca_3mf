@@ -358,7 +358,7 @@ class VIEW3D_PT_orca_reload_projects(_OrcaPanel, bpy.types.Panel):
         row = draw_label_row(box, "")
         row.prop(project, "plate_paths")
         row = draw_label_row(box, "")
-        overwrites = project.overwrite and os.path.isfile(props.project_path(scene, project))
+        overwrites = os.path.isfile(props.project_path(scene, project))  # shown on or off: ticking it overwrites
         row.operator("orca_reload.overwrite", text="Save in same folder" + (" (overwrite)" if overwrites else ""),
                      icon='CHECKBOX_HLT' if project.overwrite else 'CHECKBOX_DEHLT', emboss=False)
         if not project.overwrite:
