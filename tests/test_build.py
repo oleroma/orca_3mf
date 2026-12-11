@@ -684,9 +684,43 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual([p.name for p in imported.plates[0].parts], ["a.stl", "b.stl"])  # a, without its modifier
         text = "\n".join(imported.dropped)
-        self.assertIn("a.stl: 1 modifier not kept", text)
+        self.assertIn("a.stl: 1 modifier without a source STL not kept", text)
         self.assertIn("variable layer heights", text)
         self.assertIn("custom G-code", text)
+
+    def test_a_modifier_goes_inside_its_part_and_comes_back_on_import(self):
+        stl_m = self.write("m", (10, 10, 4), (110, 50, 5))  # 10 mm right of a's centre
+        plates = [build3mf.PlateSpec("first", 5, [build3mf.PartSpec(
+            "a.stl", self.stls["a"], (0, -1, 0), math.radians(30), 2, source=self.stls["a"],
+            modifiers=[build3mf.ModifierSpec("m.stl", stl_m, source=stl_m,
+                                             meta=[("sparse_infill_density", "100%")])])])]
+        lines = self.build(self.spec(plates))
+        self.assertIn("(+ m.stl)", "\n".join(lines))
+        with zipfile.ZipFile(self.out) as z:
+            root = z.read(reload3mf.ROOT_MODEL).decode()
+        self.assertEqual(root.count("<component "), 2)
+        self.assertIn('transform="1 0 0 0 1 0 0 0 1 10 0 0"', root)
+        text = self.settings_xml()
+        self.assertIn('subtype="modifier_part"', text)
+        self.assertIn('key="matrix" value="1 0 0 10 0 1 0 0 0 0 1 0 0 0 0 1"', text)
+        self.assertIn('key="sparse_infill_density" value="100%"', text)
+        for _n, _p, lo, _hi in self.placed():
+            self.assertAlmostEqual(lo[2], 0.0, places=5)  # the main part still stands on the bed
+
+        imported, problems = build3mf.read_project(self.out, reload3mf.SourceFinder([self.dir]))
+        self.assertEqual(problems, [])
+        self.assertEqual(imported.dropped, [])
+        part = imported.plates[0].parts[0]
+        self.assertEqual(part.copies, 2)
+        self.assertEqual([(m.name, m.subtype, m.stl, m.meta) for m in part.modifiers],
+                         [("m.stl", "modifier_part", stl_m, [("sparse_infill_density", "100%")])])
+        # The same file name in another folder too: the one next to its part is taken
+        self.write("m", (10, 10, 4), (110, 50, 5), folder="other")
+        plates[0].parts[0].modifiers[0].source = "m.stl"  # as Orca saves it without full source paths
+        self.build(self.spec(plates))
+        imported, problems = build3mf.read_project(self.out, reload3mf.SourceFinder([self.dir]))
+        self.assertEqual([(m.stl, m.note) for m in imported.plates[0].parts[0].modifiers],
+                         [(stl_m, "next to its part")])
 
     def test_common_folder(self):
         self.assertEqual(build3mf.common_folder(["GripV/parts/a.stl", "GripV/parts/x/b.stl"]), "GripV/parts")
