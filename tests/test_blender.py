@@ -275,6 +275,20 @@ class OrcaTabTest(unittest.TestCase):
         self.assertEqual(tuple(round(c, 6) for c in part.up), (0, -1, 0))
         self.assertAlmostEqual(part.angle, math.radians(45), places=5)
         self.assertAlmostEqual(settings.seam_width, 0.8, places=5)
+        # Saving also wrote <scene name>_preset_3mf.json next to the .blend, like Combi's <scene>_preset.json
+        import json
+        saved = os.path.join(self.dir, bpy.context.scene.name + "_preset_3mf.json")
+        with open(saved, encoding="utf-8") as f:
+            data = json.load(f)
+        got = data["orca3mf"]["projects"][0]
+        self.assertEqual([p["name"] for p in got["plates"]], ["Plate 1", "Plate 2"])
+        self.assertEqual(got["plates"][1]["parts"][0]["seam"], "SeamTop")  # an object by its name
+        self.assertAlmostEqual(data["orca3mf"]["seam_width"], 0.8, places=5)
+        # Ticked off: saving writes none
+        os.remove(saved)
+        settings.save_json = False
+        bpy.ops.wm.save_mainfile(filepath=path)
+        self.assertFalse(os.path.exists(saved))
 
     def test_import_makes_a_project_that_rebuilds_the_file(self):
         self.add_project(plates=2)

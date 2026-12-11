@@ -3,6 +3,7 @@ plate with the parts it holds. Paths of parts are joined from the STL root, the 
 the part's own path, like Combi Export joins its folders."""
 import math
 import os
+import re
 
 import bpy
 
@@ -254,6 +255,11 @@ class OrcaSettings(bpy.types.PropertyGroup):
         description="Folder the numbered builds go to (when Save in same folder is off), each project below it in "
                     "its own folder (cap_plate). Empty: 3mf_builds in the 3MF root. A relative path (../builds) "
                     "starts at the .blend file's folder")
+    save_json: bpy.props.BoolProperty(
+        name="Save JSON with File", default=True,
+        description="When the .blend file is saved, also write this scene's Orca3mf setup (roots, projects, plates, "
+                    "parts and the setup kept on Blender objects) to <scene name>_preset_3mf.json next to it, "
+                    "like Combi Export's <scene name>_preset.json")
     projects: bpy.props.CollectionProperty(type=OrcaProject)
     project_index: bpy.props.IntProperty()
     seam_width: bpy.props.FloatProperty(
@@ -664,6 +670,86 @@ def from_dict(item, data):
                 pass
 
 
+# --------------------------------------------------------------------------
+# The JSON saved with the file, next to Combi Export's <scene>_preset.json
+
+SAVED_JSON_SUFFIX = "_preset_3mf.json"
+
+
+def json_dict(item):
+    """item's properties as plain JSON values: a Blender object (or other data-block) by its name."""
+    data = {}
+    for prop in item.bl_rna.properties:
+        key = prop.identifier
+        if key == "rna_type":
+            continue
+        value = getattr(item, key)
+        if prop.type == 'COLLECTION':
+            value = [json_dict(sub) for sub in value]
+        elif prop.type == 'POINTER':
+            value = None if value is None else value.name if isinstance(value, bpy.types.ID) else json_dict(value)
+        elif isinstance(value, set):
+            value = sorted(value)
+        elif getattr(prop, "is_array", False):
+            value = list(value)
+        data[key] = value
+    return data
+
+
+def saves_json(scene):
+    settings = scene.orca_reload
+    return settings.save_json and bool(settings.projects)
+
+
+def saved_json_path(scene, blend_path):
+    """Next to the .blend file, named after the scene: GripV_preset_3mf.json for the scene GripV."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", scene.name.strip(" .")) or "scene"
+    return os.path.join(os.path.dirname(os.path.abspath(blend_path)), name + SAVED_JSON_SUFFIX)
+
+
+def saved_setup_dict(scene):
+    objects = {obj.name: json_dict(obj.orca_reload_setup) for obj in scene.objects if obj.orca_reload_setup.has}
+    return {"orca3mf": json_dict(scene.orca_reload), "objects": objects}
+
+
+def write_saved_json(scene, blend_path):
+    """Writes the JSON of scene next to blend_path. Returns its path, or None when the file already held the same
+    text (left untouched then)."""
+    import json
+    path = saved_json_path(scene, blend_path)
+    text = json.dumps(saved_setup_dict(scene), indent=4) + "\n"
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return None
+    except (OSError, ValueError):
+        pass
+    temp = path + ".tmp"
+    with open(temp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(temp, path)
+    return path
+
+
+@bpy.app.handlers.persistent
+def saved_handler(filepath="", *args):
+    """After the .blend is saved, writes the JSON of every scene that saves one. A copy (File > Save Copy) leaves
+    bpy.data.filepath at the open file and writes none. Never fails the save: a problem goes to the console."""
+    blend = bpy.data.filepath
+    if not filepath or not blend or os.path.normcase(os.path.abspath(filepath)) != os.path.normcase(
+            os.path.abspath(blend)):
+        return
+    for scene in bpy.data.scenes:
+        if scene.library or not saves_json(scene):
+            continue
+        try:
+            path = write_saved_json(scene, blend)
+            if path:
+                print("Orca3mf: saved the setup of scene '%s' to %s" % (scene.name, path))
+        except Exception as e:  # noqa: BLE001
+            print("Orca3mf: could not save the setup of scene '%s' to JSON: %s" % (scene.name, e))
+
+
 classes = (OrcaCopy, OrcaSetup, OrcaPart, OrcaPlate, OrcaCombiFile, OrcaProject, OrcaLogLine, OrcaSettings)
 
 
@@ -702,9 +788,14 @@ def register_properties():
     wm.orca_reload_status = bpy.props.StringProperty(default="")
     wm.orca_reload_combi_files = bpy.props.CollectionProperty(type=OrcaCombiFile)
     wm.orca_reload_combi_index = bpy.props.IntProperty()
+    if saved_handler not in bpy.app.handlers.save_post:
+        bpy.app.handlers.save_post.append(saved_handler)
 
 
 def unregister_properties():
+    for handler in list(bpy.app.handlers.save_post):
+        if getattr(handler, "__name__", "") == "saved_handler" and handler.__module__ == __name__:
+            bpy.app.handlers.save_post.remove(handler)
     wm = bpy.types.WindowManager
     del wm.orca_reload_combi_index
     del wm.orca_reload_combi_files

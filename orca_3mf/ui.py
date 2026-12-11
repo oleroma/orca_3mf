@@ -217,6 +217,7 @@ class VIEW3D_PT_orca_reload(_OrcaPanel, bpy.types.Panel):
         field = row.row(align=True)
         field.prop(settings, "stl_root", text="")
         field.operator("orca_reload.browse_root", text="", icon=ICONS['DIR']).root = 'STL_ROOT'
+        row.prop(settings, "save_json", text="", icon='FILE_TICK')
         if not settings.stl_root:
             hint = draw_label_row(layout, "")
             where = props.blend_relative(props.stl_root(scene))  # from the .blend file's folder, like a root
