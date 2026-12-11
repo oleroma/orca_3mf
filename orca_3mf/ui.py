@@ -218,6 +218,11 @@ class VIEW3D_PT_orca_reload(_OrcaPanel, bpy.types.Panel):
         field.prop(settings, "stl_root", text="")
         field.operator("orca_reload.browse_root", text="", icon=ICONS['DIR']).root = 'STL_ROOT'
         row.prop(settings, "save_json", text="", icon='FILE_TICK')
+        if settings.save_json:
+            row = draw_label_row(layout, "Save presets:")
+            row.prop(settings, "save_printer", toggle=True)
+            row.prop(settings, "save_process", toggle=True)
+            row.prop(settings, "save_filament", toggle=True)
         if not settings.stl_root:
             hint = draw_label_row(layout, "")
             where = props.blend_relative(props.stl_root(scene))  # from the .blend file's folder, like a root

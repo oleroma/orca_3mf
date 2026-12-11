@@ -314,6 +314,7 @@ class OrcaTabTest(unittest.TestCase):
         import json
         from bl_ext.orca_test.orca_3mf import props
         imported.plates[1].parts[0].orca_object = json.dumps([["wall_loops", "3"]])
+        settings.save_printer = settings.save_filament = True  # off by default: only the process is saved
         written = props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend"))
         with open(os.path.join(self.dir, "Scene_preset_3mf.json"), encoding="utf-8") as f:
             saved = json.load(f)["orca3mf"]["projects"][settings.project_index]
@@ -327,6 +328,14 @@ class OrcaTabTest(unittest.TestCase):
         with open(os.path.join(self.dir, files["process"]), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["type"], "process")
         self.assertEqual(props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend")), [])
+        # By default only the process preset is saved; the printer is only named
+        settings.save_printer = settings.save_filament = False
+        props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend"))
+        with open(os.path.join(self.dir, "Scene_preset_3mf.json"), encoding="utf-8") as f:
+            saved = json.load(f)["orca3mf"]["projects"][settings.project_index]["profiles"]
+        self.assertIsNone(saved["files"]["printer"])
+        self.assertTrue(saved["files"]["process"].startswith("print_profiles/process/"))
+        self.assertIn("printer", saved)
         imported.plates[1].parts[0].orca_object = ""
         before = self.items()
         report = self.build(settings.project_index)

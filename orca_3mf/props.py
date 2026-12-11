@@ -260,6 +260,18 @@ class OrcaSettings(bpy.types.PropertyGroup):
         description="When the .blend file is saved, also write this scene's Orca3mf setup (roots, projects, plates, "
                     "parts and the setup kept on Blender objects) to <scene name>_preset_3mf.json next to it, "
                     "like Combi Export's <scene name>_preset.json")
+    save_printer: bpy.props.BoolProperty(
+        name="Printer", default=False,
+        description="Save the projects' printer presets in print_profiles/machine with the JSON. Off: the JSON "
+                    "only names the printer (everyone has their own)")
+    save_process: bpy.props.BoolProperty(
+        name="Process", default=True,
+        description="Save the projects' process presets in print_profiles/process with the JSON. Off: the JSON "
+                    "only names the process")
+    save_filament: bpy.props.BoolProperty(
+        name="Filament", default=False,
+        description="Save the projects' filament presets in print_profiles/filament with the JSON. Off: the JSON "
+                    "only names the filaments (everyone has their own)")
     projects: bpy.props.CollectionProperty(type=OrcaProject)
     project_index: bpy.props.IntProperty()
     seam_width: bpy.props.FloatProperty(
@@ -688,12 +700,15 @@ class ProfileFiles:
     values gets _2, _3, ...). What belongs to no preset stays with the project (project_settings)."""
     KINDS = ("machine", "process", "filament")
 
-    def __init__(self):
+    def __init__(self, kinds=KINDS):
+        self.kinds = set(kinds)  # the kinds whose presets are saved; the others are only named
         self.files = {}  # "machine/name.json" -> text
         self.by_text = {}  # (kind, text) -> path below print_profiles
 
     def _add(self, kind, preset):
         import json
+        if kind not in self.kinds:
+            return None
         text = json.dumps(preset, indent=4) + "\n"
         if (kind, text) not in self.by_text:
             base = kind + "/" + _file_name(str(preset.get("name", "")) or kind)
@@ -792,7 +807,10 @@ def write_saved_json(scene, blend_path):
     print_profiles there. Returns the paths written (files that already held the same text are left untouched)."""
     import json
     path = saved_json_path(scene, blend_path)
-    profile_files = ProfileFiles()
+    settings = scene.orca_reload
+    profile_files = ProfileFiles([kind for kind, on in (("machine", settings.save_printer),
+                                                        ("process", settings.save_process),
+                                                        ("filament", settings.save_filament)) if on])
     text = json.dumps(saved_setup_dict(scene, profile_files), indent=4) + "\n"
     written = []
     folder = os.path.join(os.path.dirname(path), PROFILES_FOLDER)
