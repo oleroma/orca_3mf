@@ -262,6 +262,37 @@ class ORCA_OT_load_profiles(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class ORCA_OT_load_json(bpy.types.Operator):
+    bl_idname = "orca_reload.load_json"
+    bl_label = "Load from JSON"
+    bl_description = ("Load an Orca3mf setup saved as JSON (<scene>_preset_3mf.json): the roots, the switches and "
+                      "the projects. A project replaces the one of the same name, the others are added; projects "
+                      "not in the JSON stay. Ctrl+Z takes it back")
+    bl_options = {'UNDO', 'INTERNAL'}
+    filepath: bpy.props.StringProperty(subtype='FILE_PATH', options={'SKIP_SAVE'})
+    filter_glob: bpy.props.StringProperty(default="*.json", options={'HIDDEN'})
+
+    def invoke(self, context, event):
+        blend = bpy.data.filepath
+        if blend:
+            self.filepath = props.saved_json_path(context.scene, blend)
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def execute(self, context):
+        if not self.filepath or not os.path.isfile(self.filepath):
+            self.report({'ERROR'}, "No JSON file picked")
+            return {'CANCELLED'}
+        try:
+            lines = props.load_saved_json(context.scene, os.path.normpath(self.filepath))
+        except (OSError, ValueError) as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+        _show_log(context, ["Loaded %s" % os.path.basename(self.filepath)] + ["  " + line for line in lines])
+        self.report({'INFO'}, "Loaded %s" % os.path.basename(self.filepath))
+        return {'FINISHED'}
+
+
 def _profile_names(profiles):
     """Lines naming the printer, process and filament presets the saved settings come from."""
     import json
@@ -1292,5 +1323,5 @@ class ORCA_OT_clear_log(bpy.types.Operator):
 classes = (ORCA_OT_list_action, ORCA_OT_copy_action, ORCA_OT_add_parts, ORCA_OT_browse_part, ORCA_OT_relink,
            ORCA_OT_overwrite, ORCA_OT_browse_root, ORCA_OT_browse_template, ORCA_OT_import_project,
            ORCA_OT_update_from_3mf, ORCA_OT_add_from_combi, ORCA_OT_update_from_combi, ORCA_OT_own_setup,
-           ORCA_OT_load_profiles, ORCA_OT_apply_preset, ORCA_OT_object_setting, ORCA_OT_build,
+           ORCA_OT_load_profiles, ORCA_OT_load_json, ORCA_OT_apply_preset, ORCA_OT_object_setting, ORCA_OT_build,
            ORCA_OT_cancel_build, ORCA_OT_clear_log)

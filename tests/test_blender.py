@@ -953,6 +953,63 @@ class OrcaTabTest(unittest.TestCase):
         self.assertEqual(settings.projects[1].template, self.template)
         self.assertEqual(len(settings.projects[1].plates), 1)
 
+    def test_load_from_json_puts_the_saved_setup_back(self):
+        import json
+        from bl_ext.orca_test.orca_3mf import build3mf, props
+        settings = bpy.context.scene.orca_reload
+        project = self.add_project(plates=2)
+        part = self.add_part(up=(1, 0, 0), angle=0.5, copies=2)
+        part.orca_object = json.dumps([["wall_loops", "3"]])
+        part.instances[0].placed, part.instances[0].x = True, 12.5
+        part.seam = curve_object("seam", [(0, 0, 0), (1, 0, 0)])
+        project.plates[1].name = "second"
+        project["plate_paths"] = True
+        cfg = {"print_settings_id": "0.16mm tuned", "printer_settings_id": "A1 tuned",
+               "filament_settings_id": ["PLA a", "PLA b"], "wall_loops": "2", "layer_height": "0.16",
+               "z_hop": ["1.2"], "nozzle_temperature": ["220", "230"],
+               "inherits_group": ["0.16mm base", "PLA @System", "PLA @System", "A1"],
+               "different_settings_to_system": ["wall_loops", "nozzle_temperature", "", "z_hop"],
+               "wipe_tower_x": ["4", "4"]}
+        project.profiles = json.dumps({build3mf.SETTINGS: json.dumps(cfg)})
+        settings.stl_root, settings.builds_root = "../stl", "../builds"
+        settings.save_printer = settings.save_filament = True
+        blend = os.path.join(self.dir, "grip.blend")
+        props.write_saved_json(bpy.context.scene, blend)
+        saved = os.path.join(self.dir, "Scene_preset_3mf.json")
+        with open(saved, encoding="utf-8") as f:
+            before = f.read()
+        kept = settings.projects.add()
+        kept.name = "not in the JSON"
+        project.plates.clear()
+        settings.stl_root = ""
+        self.assertEqual(bpy.ops.orca_reload.load_json(filepath=saved), {'FINISHED'})
+        self.assertEqual([p.name for p in settings.projects], ["GripV_parts", "not in the JSON"])
+        settings.projects.remove(1)
+        loaded = settings.projects[0]
+        self.assertTrue(loaded.plate_paths)
+        self.assertEqual(settings.stl_root, "../stl")
+        part = loaded.plates[1].parts[0]
+        self.assertEqual((part.copies, part.instances[0].x, part.seam.name), (2, 12.5, "seam"))
+        self.assertEqual(json.loads(json.loads(loaded.profiles)[build3mf.SETTINGS]), cfg)
+        props.write_saved_json(bpy.context.scene, blend)
+        with open(saved, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)  # saved again, the same file
+        # The printer and filament presets not saved: taken from the 3MF the settings came from
+        settings.save_printer = settings.save_filament = False
+        source = os.path.join(self.dir, "source.3mf")
+        with zipfile.ZipFile(source, "w") as z:
+            z.writestr(build3mf.SETTINGS, json.dumps(cfg))
+        loaded.profiles_from = source
+        props.write_saved_json(bpy.context.scene, blend)
+        loaded.profiles = ""
+        self.assertEqual(bpy.ops.orca_reload.load_json(filepath=saved), {'FINISHED'})
+        self.assertEqual(json.loads(json.loads(settings.projects[0].profiles)[build3mf.SETTINGS]), cfg)
+        # Without that 3MF there is no base for them: Build takes the settings from Settings from
+        os.remove(source)
+        self.assertEqual(bpy.ops.orca_reload.load_json(filepath=saved), {'FINISHED'})
+        self.assertEqual(settings.projects[0].profiles, "")
+        self.assertEqual(settings.projects[0].template, self.template)
+
     def test_panels_draw(self):
         """Draws every panel and list row into a stand-in layout that checks each property, operator and icon."""
         from bl_ext.orca_test.orca_3mf import ui

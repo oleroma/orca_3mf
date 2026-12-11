@@ -218,6 +218,7 @@ class VIEW3D_PT_orca_reload(_OrcaPanel, bpy.types.Panel):
         field.prop(settings, "stl_root", text="")
         field.operator("orca_reload.browse_root", text="", icon=ICONS['DIR']).root = 'STL_ROOT'
         row.prop(settings, "save_json", text="", icon='FILE_TICK')
+        row.operator("orca_reload.load_json", text="", icon='FILE_REFRESH')
         if settings.save_json:
             row = draw_label_row(layout, "Save presets:")
             row.prop(settings, "save_printer", toggle=True)
