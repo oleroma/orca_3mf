@@ -980,6 +980,7 @@ class OrcaTabTest(unittest.TestCase):
             before = f.read()
         kept = settings.projects.add()
         kept.name = "not in the JSON"
+        settings.projects.move(1, 0)
         project.plates.clear()
         settings.stl_root = ""
         self.assertEqual(bpy.ops.orca_reload.load_json(filepath=saved), {'FINISHED'})

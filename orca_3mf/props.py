@@ -977,7 +977,8 @@ def _fill(item, data, missing_objects):
 
 def load_saved_json(scene, path):
     """Loads a saved JSON (write_saved_json) into scene: its roots and switches, and its projects. A project
-    replaces the one of the same name, others are added; projects not in the JSON stay. Each project's printer,
+    replaces the one of the same name, others are added; projects not in the JSON stay, after the JSON's ones,
+    which take its order. Each project's printer,
     process and filament settings are put back from print_profiles (next to the JSON, else next to the .blend) and
     the 3MF they were saved from. Returns lines for the log."""
     import json
@@ -1030,6 +1031,11 @@ def load_saved_json(scene, path):
             missing_objects.add(obj_name)
             continue
         _fill(obj.orca_reload_setup, setup_data, missing_objects)
+    order = [p.get("name", "") for p in saved.get("projects") or []]  # the JSON's projects first, in its order
+    for i, name in enumerate(order):
+        j = next((k for k in range(i, len(settings.projects)) if settings.projects[k].name == name), None)
+        if j is not None and j != i:
+            settings.projects.move(j, i)
     settings.project_index = min(max(0, saved.get("project_index", 0)), len(settings.projects) - 1)
     if missing_objects:
         lines.append("Objects not in this file: " + ", ".join(sorted(missing_objects)))
