@@ -310,6 +310,22 @@ class OrcaTabTest(unittest.TestCase):
         self.assertEqual(len(imported.plates[0].parts), 0)
         self.assertEqual([c.placed for c in part.instances], [True, True])  # each copy keeps its spot
         self.assertIn("project_settings.config", imported.profiles)
+        # The JSON saved with the file names the settings; the settings themselves go into print_profiles
+        import json
+        from bl_ext.orca_test.orca_3mf import props
+        imported.plates[1].parts[0].orca_object = json.dumps([["wall_loops", "3"]])
+        written = props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend"))
+        profile_files = [p for p in written if os.path.basename(os.path.dirname(p)) == "print_profiles"]
+        self.assertEqual(len(profile_files), 1)
+        with open(os.path.join(self.dir, "Scene_preset_3mf.json"), encoding="utf-8") as f:
+            saved = json.load(f)["orca3mf"]["projects"][settings.project_index]
+        self.assertEqual(saved["profiles"]["file"], "print_profiles/" + os.path.basename(profile_files[0]))
+        self.assertEqual(set(saved["profiles"]), {"printer", "process", "filaments", "file"})
+        self.assertEqual(saved["plates"][1]["parts"][0]["orca_object"], {"wall_loops": "3"})
+        with open(profile_files[0], encoding="utf-8") as f:
+            self.assertIsInstance(json.load(f)["Metadata/project_settings.config"], dict)
+        self.assertEqual(props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend")), [])
+        imported.plates[1].parts[0].orca_object = ""
         before = self.items()
         report = self.build(settings.project_index)
         self.assertIn("(rebuilt)", report)

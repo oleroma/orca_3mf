@@ -674,20 +674,90 @@ def from_dict(item, data):
 # The JSON saved with the file, next to Combi Export's <scene>_preset.json
 
 SAVED_JSON_SUFFIX = "_preset_3mf.json"
+PROFILES_FOLDER = "print_profiles"  # next to the .blend: the printer, process and filament settings, one file a set
+PAIR_PROPS = {"orca_object", "orca_part", "orca_meta"}  # per-object, per-part and per-plate Orca settings
 
 
-def json_dict(item):
-    """item's properties as plain JSON values: a Blender object (or other data-block) by its name."""
+def _file_name(text):
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", text.strip(" .")).strip() or "settings"
+
+
+def profile_names(profiles):
+    """{"printer", "process", "filaments"} named in saved profiles (from Orca's project_settings.config)."""
+    import json
+    try:
+        settings = json.loads(profiles.get("Metadata/project_settings.config", "{}"))
+    except ValueError:
+        settings = {}
+    if not isinstance(settings, dict):
+        settings = {}
+    filaments = settings.get("filament_settings_id", [])
+    return {"printer": settings.get("printer_settings_id", ""), "process": settings.get("print_settings_id", ""),
+            "filaments": filaments if isinstance(filaments, list) else [filaments]}
+
+
+class ProfileFiles:
+    """The profile sets of a save, one file each in print_profiles: projects with the same settings share a file,
+    named after its process and printer (another set with the same names gets _2, _3, ...)."""
+
+    def __init__(self):
+        self.files = {}  # file name -> profiles dict
+        self.by_text = {}  # canonical JSON -> file name
+
+    def add(self, profiles):
+        import json
+        if not profiles:
+            return ""
+        text = json.dumps(profiles, sort_keys=True)
+        if text not in self.by_text:
+            names = profile_names(profiles)
+            base = _file_name(" @ ".join(n for n in (names["process"], names["printer"]) if n))
+            name, n = base + ".json", 1
+            while name in self.files:
+                n += 1
+                name = "%s_%d.json" % (base, n)
+            self.files[name] = profiles
+            self.by_text[text] = name
+        return PROFILES_FOLDER + "/" + self.by_text[text]
+
+    def texts(self):
+        """{file name: text}: each settings file of the 3MF, a JSON one (project_settings.config) unpacked."""
+        import json
+        out = {}
+        for name, profiles in self.files.items():
+            data = {}
+            for key, value in sorted(profiles.items()):
+                try:
+                    data[key] = json.loads(value)
+                except (TypeError, ValueError):
+                    data[key] = value
+            out[name] = json.dumps(data, indent=4) + "\n"
+        return out
+
+
+def json_dict(item, profile_files=None):
+    """item's properties as plain JSON values: a Blender object (or other data-block) by its name, Orca settings
+    pairs as {key: value}, a project's printer, process and filament settings by their names and their file in
+    print_profiles (profile_files collects them)."""
     data = {}
     for prop in item.bl_rna.properties:
         key = prop.identifier
         if key == "rna_type":
             continue
         value = getattr(item, key)
-        if prop.type == 'COLLECTION':
-            value = [json_dict(sub) for sub in value]
+        if key in PAIR_PROPS:
+            value = dict(pairs(value))
+        elif key == "orca_metadata":
+            value = load_json(value, {})
+        elif key == "profiles" and isinstance(item, OrcaProject):
+            profiles = load_json(value, {})
+            value = dict(profile_names(profiles), file=profile_files.add(profiles)) if profiles and profile_files \
+                is not None else {}
+        elif prop.type == 'COLLECTION':
+            value = [json_dict(sub, profile_files) for sub in value]
         elif prop.type == 'POINTER':
-            value = None if value is None else value.name if isinstance(value, bpy.types.ID) else json_dict(value)
+            value = None if value is None else value.name if isinstance(value, bpy.types.ID) else \
+                json_dict(value, profile_files)
         elif isinstance(value, set):
             value = sorted(value)
         elif getattr(prop, "is_array", False):
@@ -707,28 +777,42 @@ def saved_json_path(scene, blend_path):
     return os.path.join(os.path.dirname(os.path.abspath(blend_path)), name + SAVED_JSON_SUFFIX)
 
 
-def saved_setup_dict(scene):
+def saved_setup_dict(scene, profile_files):
     objects = {obj.name: json_dict(obj.orca_reload_setup) for obj in scene.objects if obj.orca_reload_setup.has}
-    return {"orca3mf": json_dict(scene.orca_reload), "objects": objects}
+    return {"orca3mf": json_dict(scene.orca_reload, profile_files), "objects": objects}
 
 
-def write_saved_json(scene, blend_path):
-    """Writes the JSON of scene next to blend_path. Returns its path, or None when the file already held the same
-    text (left untouched then)."""
-    import json
-    path = saved_json_path(scene, blend_path)
-    text = json.dumps(saved_setup_dict(scene), indent=4) + "\n"
+def _write_text(path, text):
+    """Writes text to path unless it already holds it. Returns whether it wrote."""
     try:
         with open(path, encoding="utf-8") as f:
             if f.read() == text:
-                return None
+                return False
     except (OSError, ValueError):
         pass
     temp = path + ".tmp"
     with open(temp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     os.replace(temp, path)
-    return path
+    return True
+
+
+def write_saved_json(scene, blend_path):
+    """Writes the JSON of scene next to blend_path, and the projects' printer, process and filament settings into
+    print_profiles there. Returns the paths written (files that already held the same text are left untouched)."""
+    import json
+    path = saved_json_path(scene, blend_path)
+    profile_files = ProfileFiles()
+    text = json.dumps(saved_setup_dict(scene, profile_files), indent=4) + "\n"
+    written = []
+    folder = os.path.join(os.path.dirname(path), PROFILES_FOLDER)
+    for name, profile_text in profile_files.texts().items():
+        os.makedirs(folder, exist_ok=True)
+        if _write_text(os.path.join(folder, name), profile_text):
+            written.append(os.path.join(folder, name))
+    if _write_text(path, text):
+        written.append(path)
+    return written
 
 
 @bpy.app.handlers.persistent
@@ -743,8 +827,7 @@ def saved_handler(filepath="", *args):
         if scene.library or not saves_json(scene):
             continue
         try:
-            path = write_saved_json(scene, blend)
-            if path:
+            for path in write_saved_json(scene, blend):
                 print("Orca3mf: saved the setup of scene '%s' to %s" % (scene.name, path))
         except Exception as e:  # noqa: BLE001
             print("Orca3mf: could not save the setup of scene '%s' to JSON: %s" % (scene.name, e))
