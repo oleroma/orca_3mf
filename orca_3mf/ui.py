@@ -239,9 +239,6 @@ class VIEW3D_PT_orca_reload(_OrcaPanel, bpy.types.Panel):
         importing = buttons.row(align=True)
         importing.enabled = props.building() == BUILD_IDLE
         importing.operator("orca_reload.import_project", text="", icon=ICONS['IMPORT'])
-        draw_build_button(buttons, BUILD_ALL)
-        if props.building() == BUILD_ALL:
-            draw_progress(row, context.window_manager)
 
         row = draw_label_row(layout, "Builds folder:")
         field = row.row(align=True)
@@ -341,6 +338,15 @@ class VIEW3D_PT_orca_reload_projects(_OrcaPanel, bpy.types.Panel):
         plates, parts, copies = counts(settings.projects)
         draw_stats(col, [(len(settings.projects), 'PROJECT'), (plates, 'PLATE'), (parts, 'PART'),
                          (copies, 'COPIES')])
+        row = layout.row(align=True)
+        if props.building() == BUILD_ALL:
+            row.operator("orca_reload.cancel_build", text="Cancel", icon=ICONS['CANCEL'])
+            draw_progress(row, context.window_manager)
+        else:
+            sub = row.row(align=True)
+            sub.enabled = props.building() == BUILD_IDLE
+            ticked = sum(1 for p in settings.projects if p.use)
+            sub.operator("orca_reload.build", text="Build all (%d)" % ticked, icon=ICONS['BUILD']).index = BUILD_ALL
 
         project = props.active_project(settings)
         if project is None:
