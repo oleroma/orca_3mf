@@ -682,57 +682,48 @@ def _file_name(text):
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", text.strip(" .")).strip() or "settings"
 
 
-def profile_names(profiles):
-    """{"printer", "process", "filaments"} named in saved profiles (from Orca's project_settings.config)."""
-    import json
-    try:
-        settings = json.loads(profiles.get("Metadata/project_settings.config", "{}"))
-    except ValueError:
-        settings = {}
-    if not isinstance(settings, dict):
-        settings = {}
-    filaments = settings.get("filament_settings_id", [])
-    return {"printer": settings.get("printer_settings_id", ""), "process": settings.get("print_settings_id", ""),
-            "filaments": filaments if isinstance(filaments, list) else [filaments]}
-
-
 class ProfileFiles:
-    """The profile sets of a save, one file each in print_profiles: projects with the same settings share a file,
-    named after its process and printer (another set with the same names gets _2, _3, ...)."""
+    """The presets of a save, one file each in print_profiles/machine, process and filament, as Orca keeps them:
+    projects using the same preset share its file, named after the preset (another preset of that name with other
+    values gets _2, _3, ...). What belongs to no preset stays with the project (project_settings)."""
+    KINDS = ("machine", "process", "filament")
 
     def __init__(self):
-        self.files = {}  # file name -> profiles dict
-        self.by_text = {}  # canonical JSON -> file name
+        self.files = {}  # "machine/name.json" -> text
+        self.by_text = {}  # (kind, text) -> path below print_profiles
+
+    def _add(self, kind, preset):
+        import json
+        text = json.dumps(preset, indent=4) + "\n"
+        if (kind, text) not in self.by_text:
+            base = kind + "/" + _file_name(str(preset.get("name", "")) or kind)
+            path, n = base + ".json", 1
+            while path in self.files:
+                n += 1
+                path = "%s_%d.json" % (base, n)
+            self.files[path] = text
+            self.by_text[(kind, text)] = path
+        return PROFILES_FOLDER + "/" + self.by_text[(kind, text)]
 
     def add(self, profiles):
+        """The project's entry for its saved profiles: preset names, their files, the project's own settings."""
         import json
-        if not profiles:
-            return ""
-        text = json.dumps(profiles, sort_keys=True)
-        if text not in self.by_text:
-            names = profile_names(profiles)
-            base = _file_name(" @ ".join(n for n in (names["process"], names["printer"]) if n))
-            name, n = base + ".json", 1
-            while name in self.files:
-                n += 1
-                name = "%s_%d.json" % (base, n)
-            self.files[name] = profiles
-            self.by_text[text] = name
-        return PROFILES_FOLDER + "/" + self.by_text[text]
-
-    def texts(self):
-        """{file name: text}: each settings file of the 3MF, a JSON one (project_settings.config) unpacked."""
-        import json
-        out = {}
-        for name, profiles in self.files.items():
-            data = {}
-            for key, value in sorted(profiles.items()):
-                try:
-                    data[key] = json.loads(value)
-                except (TypeError, ValueError):
-                    data[key] = value
-            out[name] = json.dumps(data, indent=4) + "\n"
-        return out
+        from . import build3mf
+        try:
+            settings = json.loads(profiles.get(build3mf.SETTINGS, "{}"))
+        except ValueError:
+            settings = None
+        if not isinstance(settings, dict):
+            return {"files": dict(profiles)}
+        printer, process, filaments, project = build3mf.split_settings(settings)
+        entry = {"printer": printer["name"], "process": process["name"], "filaments": [f["name"] for f in filaments],
+                 "files": {"printer": self._add("machine", printer), "process": self._add("process", process),
+                           "filaments": [self._add("filament", f) for f in filaments]},
+                 "project_settings": project}
+        others = {k: v for k, v in profiles.items() if k != build3mf.SETTINGS}
+        if others:
+            entry["other_files"] = others
+        return entry
 
 
 def json_dict(item, profile_files=None):
@@ -751,8 +742,7 @@ def json_dict(item, profile_files=None):
             value = load_json(value, {})
         elif key == "profiles" and isinstance(item, OrcaProject):
             profiles = load_json(value, {})
-            value = dict(profile_names(profiles), file=profile_files.add(profiles)) if profiles and profile_files \
-                is not None else {}
+            value = profile_files.add(profiles) if profiles and profile_files is not None else {}
         elif prop.type == 'COLLECTION':
             value = [json_dict(sub, profile_files) for sub in value]
         elif prop.type == 'POINTER':
@@ -806,10 +796,11 @@ def write_saved_json(scene, blend_path):
     text = json.dumps(saved_setup_dict(scene, profile_files), indent=4) + "\n"
     written = []
     folder = os.path.join(os.path.dirname(path), PROFILES_FOLDER)
-    for name, profile_text in profile_files.texts().items():
-        os.makedirs(folder, exist_ok=True)
-        if _write_text(os.path.join(folder, name), profile_text):
-            written.append(os.path.join(folder, name))
+    for name, profile_text in profile_files.files.items():
+        target = os.path.join(folder, *name.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        if _write_text(target, profile_text):
+            written.append(target)
     if _write_text(path, text):
         written.append(path)
     return written
