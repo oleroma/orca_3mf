@@ -312,30 +312,58 @@ class OrcaTabTest(unittest.TestCase):
         self.assertIn("project_settings.config", imported.profiles)
         # The JSON saved with the file names the settings; the settings themselves go into print_profiles
         import json
-        from bl_ext.orca_test.orca_3mf import props
+        from bl_ext.orca_test.orca_3mf import build3mf, props
         imported.plates[1].parts[0].orca_object = json.dumps([["wall_loops", "3"]])
+        profiles_before = imported.profiles
+
+        def saved_part(project):
+            return project["plates"][1]["parts"][0]
         settings.save_printer = settings.save_filament = True  # off by default: only the process is saved
+        # Two projects on the same process with their own changes share one base file
+        cfg = json.loads(json.loads(imported.profiles)[build3mf.SETTINGS])
+        cfg.update({"print_settings_id": "0.16mm High Quality @BBL A1", "printer_settings_id": "A1",
+                    "filament_settings_id": ["PLA tuned"], "wall_loops": "2", "layer_height": "0.16",
+                    "nozzle_temperature": ["220"], "inherits_group": ["", "PLA @System", "A1"],
+                    "different_settings_to_system": ["", "nozzle_temperature", ""], "wipe_tower_x": ["4"]})
+        imported.profiles = json.dumps({build3mf.SETTINGS: json.dumps(cfg)})
+        other = settings.projects.add()
+        other.name = "hollow"
+        cfg.update({"wall_loops": "3", "different_settings_to_system": ["wall_loops", "nozzle_temperature", ""],
+                    "wipe_tower_x": ["9", "9"]})
+        other.profiles = json.dumps({build3mf.SETTINGS: json.dumps(cfg)})
         written = props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend"))
         with open(os.path.join(self.dir, "Scene_preset_3mf.json"), encoding="utf-8") as f:
-            saved = json.load(f)["orca3mf"]["projects"][settings.project_index]
-        files = saved["profiles"]["files"]
+            projects = json.load(f)["orca3mf"]["projects"]
+        saved, hollow = projects[settings.project_index]["profiles"], projects[-1]["profiles"]
         self.assertEqual(sorted(os.path.relpath(p, self.dir).replace(os.sep, "/") for p in written
-                                if "print_profiles" in p), sorted([files["printer"], files["process"]] +
-                                                                  files["filaments"]))
-        self.assertTrue(files["printer"].startswith("print_profiles/machine/"))
-        self.assertTrue(files["process"].startswith("print_profiles/process/"))
-        self.assertEqual(saved["plates"][1]["parts"][0]["orca_object"], {"wall_loops": "3"})
-        with open(os.path.join(self.dir, files["process"]), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["type"], "process")
+                                if "print_profiles" in p),
+                         ["print_profiles/filament/PLA @System.json", "print_profiles/machine/A1.json",
+                          "print_profiles/process/0.16mm High Quality @BBL A1.json"])
+        self.assertEqual(saved["process"], {"preset": "0.16mm High Quality @BBL A1",
+                                            "base": "0.16mm High Quality @BBL A1",
+                                            "file": "print_profiles/process/0.16mm High Quality @BBL A1.json",
+                                            "overrides": {}})
+        self.assertEqual(hollow["process"]["overrides"], {"wall_loops": "3"})
+        self.assertEqual(hollow["process"]["file"], saved["process"]["file"])
+        self.assertEqual((hollow["filaments"][0]["preset"], hollow["filaments"][0]["base"],
+                          hollow["filaments"][0]["overrides"]), ("PLA tuned", "PLA @System",
+                                                                 {"nozzle_temperature": ["220"]}))
+        self.assertEqual(hollow["project_settings"]["wipe_tower_x"], ["9", "9"])  # the project's own
+        with open(os.path.join(self.dir, saved["process"]["file"]), encoding="utf-8") as f:
+            base = json.load(f)
+        self.assertEqual((base["type"], base["wall_loops"], base["layer_height"]), ("process", "2", "0.16"))
+        self.assertEqual(saved_part(projects[settings.project_index])["orca_object"], {"wall_loops": "3"})
         self.assertEqual(props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend")), [])
         # By default only the process preset is saved; the printer is only named
         settings.save_printer = settings.save_filament = False
         props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend"))
         with open(os.path.join(self.dir, "Scene_preset_3mf.json"), encoding="utf-8") as f:
             saved = json.load(f)["orca3mf"]["projects"][settings.project_index]["profiles"]
-        self.assertIsNone(saved["files"]["printer"])
-        self.assertTrue(saved["files"]["process"].startswith("print_profiles/process/"))
-        self.assertIn("printer", saved)
+        self.assertIsNone(saved["printer"]["file"])
+        self.assertEqual(saved["printer"]["preset"], "A1")
+        self.assertTrue(saved["process"]["file"].startswith("print_profiles/process/"))
+        settings.projects.remove(len(settings.projects) - 1)
+        imported.profiles = profiles_before
         imported.plates[1].parts[0].orca_object = ""
         before = self.items()
         report = self.build(settings.project_index)

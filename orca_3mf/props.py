@@ -695,33 +695,47 @@ def _file_name(text):
 
 
 class ProfileFiles:
-    """The presets of a save, one file each in print_profiles/machine, process and filament, as Orca keeps them:
-    projects using the same preset share its file, named after the preset (another preset of that name with other
-    values gets _2, _3, ...). What belongs to no preset stays with the project (project_settings)."""
+    """The presets of a save, the way Orca keeps them: one file per base preset in print_profiles/machine, process
+    and filament, shared by every project built on it, holding the base values; each project keeps only its own
+    changes to it (overrides, from Orca's different_settings_to_system). A base whose values differ between projects
+    (another Orca version) gets _2, _3, ... What belongs to no preset stays with the project (project_settings)."""
     KINDS = ("machine", "process", "filament")
+    ID_KEYS = {"machine": "printer_settings_id", "process": "print_settings_id", "filament": "filament_settings_id"}
 
     def __init__(self, kinds=KINDS):
         self.kinds = set(kinds)  # the kinds whose presets are saved; the others are only named
-        self.files = {}  # "machine/name.json" -> text
-        self.by_text = {}  # (kind, text) -> path below print_profiles
+        self.bases = {}  # (kind, base name) -> [values of each variant]
 
-    def _add(self, kind, preset):
-        import json
+    def _base(self, kind, name, values):
+        """The path of the base file that takes these values (merged into a variant that agrees with them)."""
         if kind not in self.kinds:
             return None
-        text = json.dumps(preset, indent=4) + "\n"
-        if (kind, text) not in self.by_text:
-            base = kind + "/" + _file_name(str(preset.get("name", "")) or kind)
-            path, n = base + ".json", 1
-            while path in self.files:
-                n += 1
-                path = "%s_%d.json" % (base, n)
-            self.files[path] = text
-            self.by_text[(kind, text)] = path
-        return PROFILES_FOLDER + "/" + self.by_text[(kind, text)]
+        variants = self.bases.setdefault((kind, name), [])
+        for i, known in enumerate(variants):
+            if all(known[k] == v for k, v in values.items() if k in known):
+                known.update(values)
+                break
+        else:
+            variants.append(dict(values))
+            i = len(variants) - 1
+        stem = kind + "/" + _file_name(name or kind)
+        return PROFILES_FOLDER + "/" + stem + (".json" if i == 0 else "_%d.json" % (i + 1))
+
+    def _entry(self, kind, preset, changed):
+        """{preset, base, file, overrides} of one preset: changed is the setting names Orca lists as differing from
+        the system preset it inherits (None: unknown, so all of it is the base)."""
+        header = {"name", "type", "from", "inherits", self.ID_KEYS[kind]}
+        values = {k: v for k, v in preset.items() if k not in header}
+        name = preset["name"]
+        base = preset["inherits"] if changed is not None and preset["inherits"] else name
+        changed = set(changed or ())
+        overrides = {k: v for k, v in values.items() if k in changed}
+        path = self._base(kind, base, {k: v for k, v in values.items() if k not in changed})
+        return {"preset": name, "base": base, "file": path, "overrides": overrides}
 
     def add(self, profiles):
-        """The project's entry for its saved profiles: preset names, their files, the project's own settings."""
+        """The project's entry for its saved profiles: each preset's base file and overrides, the project's own
+        settings."""
         import json
         from . import build3mf
         try:
@@ -731,14 +745,33 @@ class ProfileFiles:
         if not isinstance(settings, dict):
             return {"files": dict(profiles)}
         printer, process, filaments, project = build3mf.split_settings(settings)
-        entry = {"printer": printer["name"], "process": process["name"], "filaments": [f["name"] for f in filaments],
-                 "files": {"printer": self._add("machine", printer), "process": self._add("process", process),
-                           "filaments": [self._add("filament", f) for f in filaments]},
+        diffs = project.pop("different_settings_to_system", None)
+        diffs = [d.split(";") if d else [] for d in diffs] if isinstance(diffs, list) and \
+            len(diffs) == len(filaments) + 2 else None
+        project.pop("inherits_group", None)  # each preset's base says it
+        entry = {"printer": self._entry("machine", printer, diffs[-1] if diffs else None),
+                 "process": self._entry("process", process, diffs[0] if diffs else None),
+                 "filaments": [self._entry("filament", f, diffs[1 + i] if diffs else None)
+                               for i, f in enumerate(filaments)],
                  "project_settings": project}
         others = {k: v for k, v in profiles.items() if k != build3mf.SETTINGS}
         if others:
             entry["other_files"] = others
         return entry
+
+    @property
+    def files(self):
+        """{path below print_profiles: text} of every base file."""
+        import json
+        out = {}
+        for (kind, name), variants in self.bases.items():
+            stem = kind + "/" + _file_name(name or kind)
+            for i, values in enumerate(variants):
+                ident = [name] if kind == "filament" else name
+                preset = {"name": name, "type": kind, "from": "system", self.ID_KEYS[kind]: ident}
+                preset.update(sorted(values.items()))
+                out[stem + (".json" if i == 0 else "_%d.json" % (i + 1))] = json.dumps(preset, indent=4) + "\n"
+        return out
 
 
 def json_dict(item, profile_files=None):
