@@ -41,6 +41,7 @@ def draw_list_controls(layout, level):
             continue
         op = col.operator("orca_reload.list_action", text="", icon=ICONS[button[1]])
         op.level, op.action = level, button[0]
+    return col
 
 
 def draw_stats(layout, stats):
@@ -334,19 +335,14 @@ class VIEW3D_PT_orca_reload_projects(_OrcaPanel, bpy.types.Panel):
         row = col.box().row()
         row.template_list("ORCA_UL_projects", "", settings, "projects", settings, "project_index",
                           rows=LIST_ROWS, maxrows=LIST_ROWS)
-        draw_list_controls(row, 'PROJECT')
+        controls = draw_list_controls(row, 'PROJECT')
+        controls.separator()
+        draw_build_button(controls, BUILD_ALL)  # Build all: every ticked project
         plates, parts, copies = counts(settings.projects)
         draw_stats(col, [(len(settings.projects), 'PROJECT'), (plates, 'PLATE'), (parts, 'PART'),
                          (copies, 'COPIES')])
-        row = layout.row(align=True)
         if props.building() == BUILD_ALL:
-            row.operator("orca_reload.cancel_build", text="Cancel", icon=ICONS['CANCEL'])
-            draw_progress(row, context.window_manager)
-        else:
-            sub = row.row(align=True)
-            sub.enabled = props.building() == BUILD_IDLE
-            ticked = sum(1 for p in settings.projects if p.use)
-            sub.operator("orca_reload.build", text="Build all (%d)" % ticked, icon=ICONS['BUILD']).index = BUILD_ALL
+            draw_progress(layout.row(), context.window_manager)
 
         project = props.active_project(settings)
         if project is None:
