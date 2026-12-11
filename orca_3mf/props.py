@@ -87,6 +87,28 @@ class OrcaSetup(bpy.types.PropertyGroup):
     orca_part: bpy.props.StringProperty(options={'HIDDEN'})  # Orca part settings (JSON pairs)
 
 
+MODIFIER_KINDS = (('modifier_part', "Modifier", "Changes Orca settings where it overlaps the part (its own settings)"),
+                  ('negative_part', "Negative part", "Cuts its shape out of the part"),
+                  ('support_enforcer', "Support enforcer", "Orca puts support where it overlaps the part"),
+                  ('support_blocker', "Support blocker", "Orca puts no support where it overlaps the part"))
+
+
+class OrcaModifier(bpy.types.PropertyGroup):
+    """An STL put inside a part's object in Orca, where it stands in Blender relative to the part (both exported in
+    the same space): a modifier with its own settings, a negative part or a support enforcer or blocker."""
+    use: bpy.props.BoolProperty(name="Build", default=True, description="Put this modifier in the part's object")
+    name: bpy.props.StringProperty(name="Name", description="Name in Orca's object list. Empty: the STL's file name")
+    path: bpy.props.StringProperty(
+        name="STL", description="The modifier's STL, from the plate's folder like the part's. Use / between folders")
+    kind: bpy.props.EnumProperty(name="Type", items=MODIFIER_KINDS, default='modifier_part',
+                                 description="What Orca does with it")
+    orca_part: bpy.props.StringProperty(
+        options={'HIDDEN'}, description="The modifier's own Orca settings (JSON key, value pairs)")
+
+    def label(self):
+        return self.name or os.path.basename(self.path.replace("\\", "/")) or "modifier"
+
+
 class OrcaPart(bpy.types.PropertyGroup):
     use: bpy.props.BoolProperty(name="Build", default=True, description="Put this part on its plate")
     name: bpy.props.StringProperty(
@@ -126,6 +148,8 @@ class OrcaPart(bpy.types.PropertyGroup):
         description="The Blender object this part's STL is exported from (Combi Export says which). Up, Turn, "
                     "Mirror, Seam and the Orca part settings are then the object's, shared by every part "
                     "exported from it, unless Own setup is ticked")
+    modifiers: bpy.props.CollectionProperty(type=OrcaModifier)
+    modifier_index: bpy.props.IntProperty()
     own: bpy.props.BoolProperty(
         name="Own setup", default=False,
         description="This part keeps its own Up, Turn, Mirror, Seam and Orca part settings instead of its "
@@ -400,6 +424,7 @@ def move_plate(scene, project, plate, folder=None, name=None):
     every part that is there: their paths are written again from the new folder. Marks stay."""
     stls = [part_path(scene, project, plate, p) if p.path else "" for p in plate.parts]
     marks = [(p.mark, p.mark_note) for p in plate.parts]
+    modifier_stls = [(m, part_path(scene, project, plate, m)) for p in plate.parts for m in p.modifiers if m.path]
     if name is not None:
         plate.name = name
     if folder is not None:
@@ -412,6 +437,9 @@ def move_plate(scene, project, plate, folder=None, name=None):
         if stl and os.path.isfile(stl):  # a missing part keeps what Orca stored (often only its name)
             part.path = part_relative(scene, project, plate, stl)
             part.mark, part.mark_note = mark, note  # changing the path clears them
+    for modifier, stl in modifier_stls:
+        if os.path.isfile(stl):
+            modifier.path = part_relative(scene, project, plate, stl)
 
 
 def name_plate_from_parts(scene, project, plate, fallback=None, whole=False):
@@ -519,12 +547,13 @@ def plate_paths_changed(scene, project):
     top = project_stl_folder(scene, project)
     for plate in project.plates:
         stls_before = {}
-        for part in plate.parts:  # where each part was, read the old way
+        for part in _items(plate):  # where each part (and modifier) was, read the old way
             if part.path:
                 stls_before[part.as_pointer()] = paths.join(plate_folder(scene, project, plate, by_name=not on),
                                                             part.path) if not part.path.startswith("//") else \
                     absolute(part.path)
-        found = [s for s in stls_before.values() if os.path.isfile(s)]
+        found = [part_path_before for part in plate.parts
+                 for part_path_before in [stls_before.get(part.as_pointer(), "")] if os.path.isfile(part_path_before)]
         marks = [(p.mark, p.mark_note) for p in plate.parts]
         if on:
             leaf = deepest_line_folder([os.path.dirname(s) for s in found])
@@ -542,12 +571,23 @@ def plate_paths_changed(scene, project):
             if stl and os.path.isfile(stl):
                 part.path = part_relative(scene, project, plate, stl)
                 part.mark, part.mark_note = mark, note
+        for part in plate.parts:
+            for modifier in part.modifiers:
+                stl = stls_before.get(modifier.as_pointer())
+                if stl and os.path.isfile(stl):
+                    modifier.path = part_relative(scene, project, plate, stl)
 
 
 def part_path(scene, project, plate, part):
+    """The STL of a part, or of a part's modifier (from the same plate folder)."""
     if part.path.startswith("//"):
         return absolute(part.path)
     return paths.join(plate_folder(scene, project, plate), part.path)
+
+
+def _items(plate):
+    """The plate's parts and their modifiers: everything with an STL path from the plate's folder."""
+    return [x for part in plate.parts for x in [part] + list(part.modifiers)]
 
 
 def part_relative(scene, project, plate, path):
@@ -1060,7 +1100,7 @@ def saved_handler(filepath="", *args):
             print("Orca3mf: could not save the setup of scene '%s' to JSON: %s" % (scene.name, e))
 
 
-classes = (OrcaCopy, OrcaSetup, OrcaPart, OrcaPlate, OrcaCombiFile, OrcaProject, OrcaLogLine, OrcaSettings)
+classes = (OrcaCopy, OrcaSetup, OrcaModifier, OrcaPart, OrcaPlate, OrcaCombiFile, OrcaProject, OrcaLogLine, OrcaSettings)
 
 
 BUILD_IDLE, BUILD_ALL = -2, -1  # building(): no build, Build all, else the project's index

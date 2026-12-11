@@ -486,6 +486,30 @@ class VIEW3D_PT_orca_reload_parts(_OrcaPanel, bpy.types.Panel):
             op = row.operator("orca_reload.object_setting", text="", icon='X', emboss=False)
             op.action, op.key = 'REMOVE', key
 
+        row = draw_label_row(box, "Modifiers:")
+        row.operator("orca_reload.modifier", text="Add STL", icon=ICONS['ADD']).action = 'ADD'
+        for i, modifier in enumerate(part.modifiers):
+            m_path = props.part_path(scene, project, plate, modifier) if modifier.path else ""
+            row = draw_label_row(box, "")
+            row.alert = not m_path or not os.path.isfile(m_path)
+            row.prop(modifier, "use", text="")
+            row.prop(modifier, "path", text="")
+            row.prop(modifier, "kind", text="")
+            op = row.operator("orca_reload.modifier", text="", icon='X', emboss=False)
+            op.action, op.index = 'REMOVE', i
+            if modifier.kind == 'modifier_part':
+                row = draw_label_row(box, "")
+                op = row.operator("orca_reload.object_setting", text="Add setting", icon=ICONS['ADD'])
+                op.action, op.modifier = 'SET', i
+                for key, value in props.pairs(modifier.orca_part):
+                    if key == "extruder":
+                        continue
+                    row = draw_label_row(box, "")
+                    op = row.operator("orca_reload.object_setting", text="%s = %s" % (key, value), emboss=False)
+                    op.action, op.key, op.modifier = 'SET', key, i
+                    op = row.operator("orca_reload.object_setting", text="", icon='X', emboss=False)
+                    op.action, op.key, op.modifier = 'REMOVE', key, i
+
         wm = context.window_manager
         header = box.row(align=True)
         header.prop(wm, "orca_reload_copies", text="", emboss=False,

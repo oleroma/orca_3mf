@@ -872,6 +872,37 @@ class OrcaTabTest(unittest.TestCase):
         self.assertIn('key="sparse_infill_density" value="25%"', model)
         self.assertNotIn("wall_loops", model)
 
+    def test_modifiers_are_built_inside_the_part_and_updated_back(self):
+        import json
+        project = self.add_project()
+        part = self.add_part()
+        mod_stl = os.path.join(self.dir, "stl", "GripV", "parts", "inner.stl")
+        fixtures.write_stl(mod_stl, fixtures.box((4, 4, 4), center=(32, -40, 5)))
+        self.assertEqual(bpy.ops.orca_reload.modifier(action='ADD', directory=os.path.dirname(mod_stl),
+                                                      files=[{"name": "inner.stl"}]), {'FINISHED'})
+        self.assertEqual(len(part.modifiers), 1)
+        self.assertEqual(bpy.ops.orca_reload.object_setting(action='SET', key="sparse_infill_density",
+                                                            value="100%", modifier=0), {'FINISHED'})
+        self.assertEqual(dict(json.loads(part.modifiers[0].orca_part)), {"sparse_infill_density": "100%"})
+        self.assertEqual(part.orca_object, "")  # the part's own settings are untouched
+        report = self.build()
+        self.assertIn("(+ inner.stl)", report)
+        with zipfile.ZipFile(self.out()) as z:
+            model = z.read("Metadata/model_settings.config").decode()
+        self.assertIn('subtype="modifier_part"', model)
+        self.assertIn('key="sparse_infill_density" value="100%"', model)
+        self.assertIn('key="matrix" value="1 0 0 2 0 1 0 0 0 0 1 0 0 0 0 1"', model)
+
+        props = sys.modules[ADDON + ".props"]
+        part.modifiers.clear()
+        self.assertEqual(bpy.ops.orca_reload.update_from_3mf(filepath=self.out()), {'FINISHED'})
+        part = project.plates[0].parts[0]
+        self.assertEqual([(m.label(), m.kind, props.part_path(bpy.context.scene, project, project.plates[0], m))
+                          for m in part.modifiers], [("inner.stl", "modifier_part", mod_stl)])
+        self.assertEqual(dict(json.loads(part.modifiers[0].orca_part)), {"sparse_infill_density": "100%"})
+        self.assertEqual(bpy.ops.orca_reload.modifier(action='REMOVE', index=0), {'FINISHED'})
+        self.assertEqual(len(part.modifiers), 0)
+
     def test_build_names_untitled_plates(self):
         project = self.add_project(plates=2)
         self.add_part()
@@ -1046,7 +1077,9 @@ class OrcaTabTest(unittest.TestCase):
 
         self.add_project(plates=2)
         self.add_part(seam=curve_object("SeamTop", [(26, -40, 10), (34, -40, 10)]), copies=2)
-        self.add_part(path="parts/missing.stl")
+        modifier = self.add_part(path="parts/missing.stl").modifiers.add()
+        modifier.path = "parts/box.stl"
+        modifier.orca_part = '[["sparse_infill_density", "100%"]]'
         self.build()
         bpy.context.window_manager.orca_reload_tips = True
         context = bpy.context

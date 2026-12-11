@@ -84,7 +84,9 @@ Build never reads the old 3MF: everything comes from the .blend. Import saved th
 - each part's own settings (for example wall loops or infill set on a part in Orca)
 - where each copy stands, and its turn
 
-The meshes come fresh from the STLs and the seams from the Seam lines, so what belongs to Orca's old meshes is not kept: painting, modifiers, negative parts and support blockers, variable layer heights, height ranges, brim ears and per-layer custom G-code. Import lists what it left out. Objects made of several STLs are not built.
+The meshes come fresh from the STLs and the seams from the Seam lines, so what belongs to Orca's old meshes is not kept: painting, variable layer heights, height ranges, brim ears and per-layer custom G-code. Import lists what it left out. Objects made of several STLs are not built, except a part with modifiers.
+
+**Modifiers**: a part can carry STLs as modifiers (also negative parts, support enforcers and blockers). In the part box, **Modifiers: Add STL** picks them; each has a Use tick, its kind and, for a modifier, its own Orca settings (for example `sparse_infill_density = 100%` for reinforcers). Build puts them inside the part's object, where they stand next to the part in the STLs, so export them from the same place as the part. Import and Update from 3MF bring back modifiers that have a source STL; ones without (painted or made in Orca) are listed as not kept.
 
 To take changes made in Orca back (moved copies, new settings), use **Update from 3MF** in the project box: it opens at the newest build, and reads that file into the project like a re-import (links, seams and Build ticks are kept; the project's own 3MF stays the same).
 
