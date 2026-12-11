@@ -236,6 +236,13 @@ class VIEW3D_PT_orca_reload(_OrcaPanel, bpy.types.Panel):
         if props.building() == BUILD_ALL:
             draw_progress(row, context.window_manager)
 
+        row = draw_label_row(layout, "Builds folder:")
+        field = row.row(align=True)
+        field.prop(settings, "builds_root", text="")
+        field.operator("orca_reload.browse_root", text="", icon=ICONS['DIR']).root = 'BUILDS_ROOT'
+        if not settings.builds_root:
+            draw_label_row(layout, "").label(text="3mf_builds in the 3MF root")
+
         row = draw_label_row(layout, "Seams:")
         sub = row.row(align=True)
         sub.prop(settings, "seam_width", text="Width")

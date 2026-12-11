@@ -249,6 +249,11 @@ class OrcaSettings(bpy.types.PropertyGroup):
         name="3MF root", default="../orca_slicer",
         description="Folder the projects' 3MF files are saved in. Empty: the .blend file's folder. A relative "
                     "path (../orca_slicer) starts at the .blend file's folder")
+    builds_root: bpy.props.StringProperty(
+        name="Builds folder",
+        description="Folder the numbered builds go to (when Save in same folder is off), each project below it in "
+                    "its own folder (cap_plate). Empty: 3mf_builds in the 3MF root. A relative path (../builds) "
+                    "starts at the .blend file's folder")
     projects: bpy.props.CollectionProperty(type=OrcaProject)
     project_index: bpy.props.IntProperty()
     seam_width: bpy.props.FloatProperty(
@@ -591,9 +596,16 @@ def set_spots(part, values):
 BUILDS_FOLDER = "3mf_builds"
 
 
+def builds_root(scene):
+    """The Builds folder; empty is 3mf_builds in the 3MF root."""
+    chosen = scene.orca_reload.builds_root
+    return os.path.normpath(absolute(chosen)) if chosen else os.path.join(project_root(scene), BUILDS_FOLDER)
+
+
 def builds_dir(scene, project):
-    """The folder of a project's numbered builds: 3mf_builds in the 3MF root, then the project's folder below the
-    root (root/3mf_builds/cap_plate for root/cap_plate/x.3mf). A project outside the root: 3mf_builds next to it."""
+    """The folder of a project's numbered builds: the Builds folder, then the project's folder below the 3MF root
+    (3mf_builds/cap_plate for root/cap_plate/x.3mf). A project outside the 3MF root: right in the chosen Builds
+    folder, or with none chosen, 3mf_builds next to the project."""
     root = os.path.normpath(project_root(scene))
     folder = os.path.dirname(project_path(scene, project))
     try:
@@ -601,8 +613,10 @@ def builds_dir(scene, project):
     except ValueError:  # another drive
         rel = os.pardir
     if rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel):
+        if scene.orca_reload.builds_root:
+            return builds_root(scene)
         return os.path.join(folder, BUILDS_FOLDER)
-    return os.path.normpath(os.path.join(root, BUILDS_FOLDER, rel))
+    return os.path.normpath(os.path.join(builds_root(scene), rel))
 
 
 def build_path(scene, project):

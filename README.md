@@ -18,13 +18,13 @@ The setup is saved in the .blend file. The tab is laid out like Combi Export: th
 
 | Panel | What it holds |
 | --- | --- |
-| Orca Projects | **STL root**: where the parts' paths start. Empty: Combi Export's root. **3MF root**: where the projects are saved, `../orca_slicer` by default. Next to it, **Import** (make a project from an Orca file) and **Build** (every ticked project). **Seams**: the width of the painted seam strip and how far a seam line may be from the surface. |
+| Orca Projects | **STL root**: where the parts' paths start. Empty: Combi Export's root. **3MF root**: where the projects are saved, `../orca_slicer` by default. Next to it, **Import** (make a project from an Orca file) and **Build** (every ticked project). **Builds folder**: where numbered builds go; empty: `3mf_builds` in the 3MF root. **Seams**: the width of the painted seam strip and how far a seam line may be from the surface. |
 | Info | The log of the last build or import, and a short guide. |
 | Projects | One row per 3MF file: its Build button, tick, name and folder. Below the list, the active project's STL folder, **Settings from**, **Update from 3MF**, **Combi preset** with **Update from Combi** (when Combi Export is installed), **Plate names are folders** and **Save in same folder** (shows **(overwrite)**, ticked or not, when the project's 3MF is already there). |
 | Plates | One row per Orca plate: tick, number, name, **gap** and STL folder. |
 | Parts | One row per part: tick, name (as Orca lists it), copies, seam mark and STL path. A red path means the STL is not there. Below the list, the active part's **Up**, **Turn**, **Mirror**, **Seam** and **Copies** (open it for each copy's X, Y and Turn). |
 
-The roots can be absolute (`D:\Grip\stl`, `/home/olex/Grip/stl`) or relative to the .blend file's folder: `../stl` and Blender's `//../stl` are the same folder. Folders can be written with `/` or `\` on Windows and Linux alike, so a .blend set up on one works on the other. The folder button next to STL root, 3MF root and **Settings from** saves the picked folder or file in that relative form (`../stl`); it stays absolute while the .blend is not saved, or when it is on another drive.
+The roots can be absolute (`D:\Grip\stl`, `/home/olex/Grip/stl`) or relative to the .blend file's folder: `../stl` and Blender's `//../stl` are the same folder. Folders can be written with `/` or `\` on Windows and Linux alike, so a .blend set up on one works on the other. The folder button next to STL root, 3MF root, Builds folder and **Settings from** saves the picked folder or file in that relative form (`../stl`); it stays absolute while the .blend is not saved, or when it is on another drive.
 
 A part's STL is found at STL root / project's STL folder / plate's STL folder / the part's path, with `/` between folders. So a project whose STL folder is `GripV/parts` and a plate whose STL folder is `buttons/default` take `cap_default/circle.stl` from `GripV/parts/buttons/default/cap_default/circle.stl`.
 
@@ -75,7 +75,7 @@ The line is snapped onto the part's surface within **Snap**, so one line serves 
 
 A **new** project takes its printer, process and filament settings from **Settings from**: any Orca project made for your printer. A project added to the list starts with the Settings from of the selected project, or that project's own file. Orca opens a project without settings as bare parts, without its plates, so Build refuses to write one.
 
-Build writes the project's own 3MF only when **Save in same folder** is ticked in the project box (it asks first when that file is already there, and the switch reads **Save in same folder (overwrite)** whenever that file is there). Without it, each Build writes into a `3mf_builds` folder in the 3MF root, below it in the project's folder (`3mf_builds/cap_plate/` for `cap_plate/x.3mf`; a project outside the root gets `3mf_builds` next to it), also when the project's 3MF does not exist yet: first under the project's own name (`GripV_parts.3mf`), then numbered (`GripV_parts_001.3mf`, `_002`, ...); old ones are left for you to delete.
+Build writes the project's own 3MF only when **Save in same folder** is ticked in the project box (it asks first when that file is already there, and the switch reads **Save in same folder (overwrite)** whenever that file is there). Without it, each Build writes into the **Builds folder** (empty: `3mf_builds` in the 3MF root), below it in the project's folder (`3mf_builds/cap_plate/` for `cap_plate/x.3mf`; a project outside the 3MF root goes right into the Builds folder, or with none picked, into `3mf_builds` next to it), also when the project's 3MF does not exist yet: first under the project's own name (`GripV_parts.3mf`), then numbered (`GripV_parts_001.3mf`, `_002`, ...); old ones are left for you to delete.
 
 Build never reads the old 3MF: everything comes from the .blend. Import saved there:
 

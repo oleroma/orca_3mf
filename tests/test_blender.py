@@ -404,7 +404,14 @@ class OrcaTabTest(unittest.TestCase):
         project.folder = "../elsewhere"
         self.assertEqual(props.builds_dir(bpy.context.scene, project),
                          os.path.join(os.path.dirname(root), "elsewhere", "3mf_builds"))
+        # A Builds folder picked by hand: the project's folder below it; outside the 3MF root, right in it
+        mine = os.path.join(self.dir, "my_builds")
+        self.assertEqual(bpy.ops.orca_reload.browse_root(root='BUILDS_ROOT', directory=mine + os.sep), {'FINISHED'})
+        self.assertEqual(props.builds_dir(bpy.context.scene, project), mine)
         project.folder = "GripV"
+        self.assertIn("my_builds/GripV/GripV_parts.3mf (new build of", self.build().replace(os.sep, "/"))
+        self.assertTrue(os.path.isfile(os.path.join(mine, "GripV", "GripV_parts.3mf")))
+        bpy.context.scene.orca_reload.builds_root = ""
         # Turned on (the confirmation shows only when clicked): written in place again
         self.assertEqual(bpy.ops.orca_reload.overwrite(), {'FINISHED'})
         self.assertTrue(project.overwrite)

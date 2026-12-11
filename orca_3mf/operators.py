@@ -153,8 +153,9 @@ def _stl_browser(operator, context, folder):
 
 
 ROOTS = (('STL_ROOT', "STL root", "The folder the parts' STL paths start from"),
-         ('PROJECT_ROOT', "3MF root", "The folder the projects' 3MF files are saved in"))
-_ROOT_PROPS = {'STL_ROOT': "stl_root", 'PROJECT_ROOT': "project_root"}
+         ('PROJECT_ROOT', "3MF root", "The folder the projects' 3MF files are saved in"),
+         ('BUILDS_ROOT', "Builds folder", "The folder the numbered builds go to"))
+_ROOT_PROPS = {'STL_ROOT': "stl_root", 'PROJECT_ROOT': "project_root", 'BUILDS_ROOT': "builds_root"}
 
 
 class ORCA_OT_browse_root(bpy.types.Operator):
@@ -168,7 +169,10 @@ class ORCA_OT_browse_root(bpy.types.Operator):
 
     def invoke(self, context, event):
         scene = context.scene
-        folder = props.stl_root(scene) if self.root == 'STL_ROOT' else props.project_root(scene)
+        folder = {'STL_ROOT': props.stl_root, 'PROJECT_ROOT': props.project_root,
+                  'BUILDS_ROOT': props.builds_root}[self.root](scene)
+        if self.root == 'BUILDS_ROOT' and not os.path.isdir(folder):
+            folder = props.project_root(scene)
         if not os.path.isdir(folder):
             folder = props.absolute("//")
         self.directory = folder + os.sep if os.path.isdir(folder) else ""
