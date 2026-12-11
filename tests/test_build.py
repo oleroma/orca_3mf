@@ -137,6 +137,26 @@ class PresetTest(unittest.TestCase):
         self.assertIn("1 setting changed", notes[0])
         self.assertIn("builds on 0.20mm Standard @BBL A1", notes[1])
 
+    def test_settings_split_like_orca_and_each_preset_applies_back(self):
+        settings = json.loads(self.profiles()[build3mf.SETTINGS])
+        settings.update({"inherits_group": ["", "PLA @System", "PETG @System", "Bambu Lab A1 0.4 nozzle"],
+                         "nozzle_diameter": ["0.4"], "wipe_tower_x": ["4", "5"], "filament_colour": ["#FFF", "#000"]})
+        printer, process, filaments, project = build3mf.split_settings(settings)
+        self.assertEqual((printer["type"], printer["name"], printer["inherits"], printer["nozzle_diameter"]),
+                         ("machine", "Bambu Lab A1 0.4 nozzle", "Bambu Lab A1 0.4 nozzle", ["0.4"]))
+        self.assertEqual((process["type"], process["wall_loops"], process["layer_height"]), ("process", "2", "0.16"))
+        self.assertEqual([(f["name"], f["inherits"], f["nozzle_temperature"]) for f in filaments],
+                         [("PLA", "PLA @System", ["220"]), ("PETG", "PETG @System", ["240"])])
+        self.assertEqual(set(project), {"inherits_group", "wipe_tower_x", "filament_colour"})  # the project's own
+        for key in ("wall_loops", "nozzle_temperature", "nozzle_diameter"):
+            self.assertEqual(sum(key in p for p in (printer, process, *filaments, project)),
+                             1 if key != "nozzle_temperature" else 2)
+        # Orca's way of telling what a preset is: Apply preset takes each file back
+        filaments[1]["nozzle_temperature"] = ["255"]
+        profiles, _ = build3mf.apply_preset(self.profiles(), filaments[1], filament=1)
+        self.assertEqual(json.loads(profiles[build3mf.SETTINGS])["nozzle_temperature"], ["220", "255"])
+        self.assertEqual(build3mf.preset_kind(printer)[0], "printer")
+
     def test_a_filament_preset_goes_into_its_slot(self):
         preset = {"name": "PETG tuned", "inherits": "PETG @System", "filament_settings_id": ["PETG tuned"],
                   "nozzle_temperature": ["250"]}

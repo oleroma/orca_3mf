@@ -275,6 +275,20 @@ class OrcaTabTest(unittest.TestCase):
         self.assertEqual(tuple(round(c, 6) for c in part.up), (0, -1, 0))
         self.assertAlmostEqual(part.angle, math.radians(45), places=5)
         self.assertAlmostEqual(settings.seam_width, 0.8, places=5)
+        # Saving also wrote <scene name>_preset_3mf.json next to the .blend, like Combi's <scene>_preset.json
+        import json
+        saved = os.path.join(self.dir, bpy.context.scene.name + "_preset_3mf.json")
+        with open(saved, encoding="utf-8") as f:
+            data = json.load(f)
+        got = data["orca3mf"]["projects"][0]
+        self.assertEqual([p["name"] for p in got["plates"]], ["Plate 1", "Plate 2"])
+        self.assertEqual(got["plates"][1]["parts"][0]["seam"], "SeamTop")  # an object by its name
+        self.assertAlmostEqual(data["orca3mf"]["seam_width"], 0.8, places=5)
+        # Ticked off: saving writes none
+        os.remove(saved)
+        settings.save_json = False
+        bpy.ops.wm.save_mainfile(filepath=path)
+        self.assertFalse(os.path.exists(saved))
 
     def test_import_makes_a_project_that_rebuilds_the_file(self):
         self.add_project(plates=2)
@@ -296,6 +310,61 @@ class OrcaTabTest(unittest.TestCase):
         self.assertEqual(len(imported.plates[0].parts), 0)
         self.assertEqual([c.placed for c in part.instances], [True, True])  # each copy keeps its spot
         self.assertIn("project_settings.config", imported.profiles)
+        # The JSON saved with the file names the settings; the settings themselves go into print_profiles
+        import json
+        from bl_ext.orca_test.orca_3mf import build3mf, props
+        imported.plates[1].parts[0].orca_object = json.dumps([["wall_loops", "3"]])
+        profiles_before = imported.profiles
+
+        def saved_part(project):
+            return project["plates"][1]["parts"][0]
+        settings.save_printer = settings.save_filament = True  # off by default: only the process is saved
+        # Two projects on the same process with their own changes share one base file
+        cfg = json.loads(json.loads(imported.profiles)[build3mf.SETTINGS])
+        cfg.update({"print_settings_id": "0.16mm High Quality @BBL A1", "printer_settings_id": "A1",
+                    "filament_settings_id": ["PLA tuned"], "wall_loops": "2", "layer_height": "0.16",
+                    "nozzle_temperature": ["220"], "inherits_group": ["", "PLA @System", "A1"],
+                    "different_settings_to_system": ["", "nozzle_temperature", ""], "wipe_tower_x": ["4"]})
+        imported.profiles = json.dumps({build3mf.SETTINGS: json.dumps(cfg)})
+        other = settings.projects.add()
+        other.name = "hollow"
+        cfg.update({"wall_loops": "3", "different_settings_to_system": ["wall_loops", "nozzle_temperature", ""],
+                    "wipe_tower_x": ["9", "9"]})
+        other.profiles = json.dumps({build3mf.SETTINGS: json.dumps(cfg)})
+        written = props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend"))
+        with open(os.path.join(self.dir, "Scene_preset_3mf.json"), encoding="utf-8") as f:
+            projects = json.load(f)["orca3mf"]["projects"]
+        saved, hollow = projects[settings.project_index]["profiles"], projects[-1]["profiles"]
+        self.assertEqual(sorted(os.path.relpath(p, self.dir).replace(os.sep, "/") for p in written
+                                if "print_profiles" in p),
+                         ["print_profiles/filament/PLA @System.json", "print_profiles/machine/A1.json",
+                          "print_profiles/process/0.16mm High Quality @BBL A1.json"])
+        self.assertEqual(saved["process"], {"preset": "0.16mm High Quality @BBL A1",
+                                            "base": "0.16mm High Quality @BBL A1",
+                                            "file": "print_profiles/process/0.16mm High Quality @BBL A1.json",
+                                            "overrides": {}})
+        self.assertEqual(hollow["process"]["overrides"], {"wall_loops": "3"})
+        self.assertEqual(hollow["process"]["file"], saved["process"]["file"])
+        self.assertEqual((hollow["filaments"][0]["preset"], hollow["filaments"][0]["base"],
+                          hollow["filaments"][0]["overrides"]), ("PLA tuned", "PLA @System",
+                                                                 {"nozzle_temperature": ["220"]}))
+        self.assertEqual(hollow["project_settings"]["wipe_tower_x"], ["9", "9"])  # the project's own
+        with open(os.path.join(self.dir, saved["process"]["file"]), encoding="utf-8") as f:
+            base = json.load(f)
+        self.assertEqual((base["type"], base["wall_loops"], base["layer_height"]), ("process", "2", "0.16"))
+        self.assertEqual(saved_part(projects[settings.project_index])["orca_object"], {"wall_loops": "3"})
+        self.assertEqual(props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend")), [])
+        # By default only the process preset is saved; the printer is only named
+        settings.save_printer = settings.save_filament = False
+        props.write_saved_json(bpy.context.scene, os.path.join(self.dir, "grip.blend"))
+        with open(os.path.join(self.dir, "Scene_preset_3mf.json"), encoding="utf-8") as f:
+            saved = json.load(f)["orca3mf"]["projects"][settings.project_index]["profiles"]
+        self.assertIsNone(saved["printer"]["file"])
+        self.assertEqual(saved["printer"]["preset"], "A1")
+        self.assertTrue(saved["process"]["file"].startswith("print_profiles/process/"))
+        settings.projects.remove(len(settings.projects) - 1)
+        imported.profiles = profiles_before
+        imported.plates[1].parts[0].orca_object = ""
         before = self.items()
         report = self.build(settings.project_index)
         self.assertIn("(rebuilt)", report)
@@ -324,8 +393,8 @@ class OrcaTabTest(unittest.TestCase):
         self.add_part(copies=2)
         self.build()
         project.overwrite = False
-        self.build()  # 3mf_builds/GripV_parts.3mf
-        build = os.path.join(os.path.dirname(self.out()), "3mf_builds", "GripV_parts.3mf")
+        self.build()  # orca/3mf_builds/GripV/GripV_parts.3mf
+        build = os.path.join(self.dir, "orca", "3mf_builds", "GripV", "GripV_parts.3mf")
         # Moved in Orca: every item 5 mm to the right
         with zipfile.ZipFile(build) as z:
             entries = {n: z.read(n) for n in z.namelist()}
@@ -386,17 +455,37 @@ class OrcaTabTest(unittest.TestCase):
         project = self.add_project()
         project.overwrite = False
         self.add_part()
-        self.assertIn("(new)", self.build())  # the 3MF does not exist yet: written as the project itself
-        before = os.path.getmtime(self.out())
-        builds = os.path.join(os.path.dirname(self.out()), "3mf_builds")
-        self.assertIn("3mf_builds/GripV_parts.3mf (new build of", self.build().replace(os.sep, "/"))
+        # 3mf_builds in the 3MF root, then the project's folder (GripV)
+        builds = os.path.join(self.dir, "orca", "3mf_builds", "GripV")
+        # The 3MF does not exist yet: the build still goes to 3mf_builds, under the plain name
+        self.assertIn("3mf_builds/GripV/GripV_parts.3mf (new build of", self.build().replace(os.sep, "/"))
+        self.assertFalse(os.path.exists(self.out()))
         self.build()
         self.build()
         self.assertEqual(sorted(os.listdir(builds)), ["GripV_parts.3mf", "GripV_parts_001.3mf", "GripV_parts_002.3mf"])
-        self.assertEqual(os.path.getmtime(self.out()), before)  # never touched
+        self.assertFalse(os.path.exists(self.out()))  # never written
+        self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.out()), "3mf_builds")))
+        # A project right in the root: 3mf_builds/<name>; one outside the root: 3mf_builds next to it
+        from bl_ext.orca_test.orca_3mf import props
+        root = bpy.context.scene.orca_reload.project_root
+        project.folder = ""
+        self.assertEqual(props.builds_dir(bpy.context.scene, project), os.path.join(root, "3mf_builds"))
+        project.folder = "../elsewhere"
+        self.assertEqual(props.builds_dir(bpy.context.scene, project),
+                         os.path.join(os.path.dirname(root), "elsewhere", "3mf_builds"))
+        # A Builds folder picked by hand: the project's folder below it; outside the 3MF root, right in it
+        mine = os.path.join(self.dir, "my_builds")
+        self.assertEqual(bpy.ops.orca_reload.browse_root(root='BUILDS_ROOT', directory=mine + os.sep), {'FINISHED'})
+        self.assertEqual(props.builds_dir(bpy.context.scene, project), mine)
+        project.folder = "GripV"
+        self.assertIn("my_builds/GripV/GripV_parts.3mf (new build of", self.build().replace(os.sep, "/"))
+        self.assertTrue(os.path.isfile(os.path.join(mine, "GripV", "GripV_parts.3mf")))
+        bpy.context.scene.orca_reload.builds_root = ""
         # Turned on (the confirmation shows only when clicked): written in place again
         self.assertEqual(bpy.ops.orca_reload.overwrite(), {'FINISHED'})
         self.assertTrue(project.overwrite)
+        self.assertIn("(new)", self.build())
+        self.assertTrue(os.path.isfile(self.out()))
         self.assertIn("(rebuilt)", self.build())
 
     def test_reimport_keeps_links_and_marks_what_is_not_sure(self):
