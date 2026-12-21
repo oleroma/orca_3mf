@@ -4,9 +4,10 @@ import time
 import zipfile
 import xml.etree.ElementTree as ET
 
+import bmesh
 import bpy
 
-from . import blender_seams, build3mf, combi, paths, props, reload3mf, seams
+from . import blender_seams, blender_supports, build3mf, combi, paths, props, reload3mf, seams, supports
 
 REPORT_TEXT = "Orca build report"
 
@@ -453,6 +454,58 @@ class ORCA_OT_modifier(bpy.types.Operator):
             modifier = part.modifiers.add()
             modifier.path = props.part_relative(context.scene, project, plate,
                                                 os.path.normpath(os.path.join(self.directory, name)))
+        return {'FINISHED'}
+
+
+class ORCA_OT_mark_support(bpy.types.Operator):
+    bl_idname = "orca_reload.mark_support"
+    bl_label = "Mark Support"
+    bl_options = {'REGISTER', 'UNDO'}
+    mark: bpy.props.EnumProperty(name="Mark", items=(
+        ('NONE', "Clear", "Remove the mark from the selected faces", 0),
+        ('SUPPORT', "Support", "Orca puts support under the selected faces", 1),
+        ('BLOCKER', "Blocker", "Orca puts no support under the selected faces", 2)), default='SUPPORT')
+    select: bpy.props.BoolProperty(name="Select", default=False, options={'SKIP_SAVE'},
+                                   description="Select the faces with this mark instead of marking the selected ones")
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.select:
+            return "Select the faces marked as %s" % properties.mark.lower()
+        return {'NONE': "Remove the support mark from the selected faces",
+                'SUPPORT': "Mark the selected faces: Build paints support on them",
+                'BLOCKER': "Mark the selected faces: Build paints a support blocker on them"}[properties.mark]
+
+    @classmethod
+    def poll(cls, context):
+        if context.mode != 'EDIT_MESH':
+            cls.poll_message_set("Select faces in Edit Mode")
+            return False
+        return True
+
+    def execute(self, context):
+        value = ('NONE', 'SUPPORT', 'BLOCKER').index(self.mark)
+        count = 0
+        for obj in context.objects_in_mode_unique_data:
+            bm, layer, problem = blender_supports.edit_layer(obj, create=not self.select and value != 0)
+            if problem:
+                self.report({'ERROR'}, problem)
+                return {'CANCELLED'}
+            if layer is None:
+                continue
+            for face in bm.faces:
+                if self.select:
+                    if face[layer] == value and not face.hide:
+                        face.select_set(True)
+                        count += 1
+                elif face.select:
+                    face[layer] = value
+                    count += 1
+            if self.select:
+                bm.select_flush_mode()
+            bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
+        self.report({'INFO'}, "%d face%s %s" % (count, "" if count == 1 else "s",
+                                                "selected" if self.select else "marked" if value else "cleared"))
         return {'FINISHED'}
 
 
@@ -950,14 +1003,14 @@ def import_3mf(operator, context, path, old, plate_paths, stl_folder):
         return {'CANCELLED'}
     plates = imported.plates
 
-    kept = {}  # (plate name, STL) -> what only the tab holds: Build ticks, gap, seams
+    kept = {}  # (plate name, STL) -> what only the tab holds: Build ticks, gap, seams, supports
     if old is not None:
         project = old
         settings.project_index = list(settings.projects).index(old)
         for plate in project.plates:
             for part in plate.parts:
                 kept[(plate.name, os.path.normcase(os.path.normpath(props.part_path(scene, project, plate, part))))] = (
-                    plate.use, plate.gap, part.use, part.seam, part.source, part.own)
+                    plate.use, plate.gap, part.use, part.seam, part.support, part.source, part.own)
         project.plates.clear()
     else:
         project = settings.projects.add()
@@ -998,7 +1051,7 @@ def import_3mf(operator, context, path, old, plate_paths, stl_folder):
                 part.path = props.part_relative(scene, project, plate, p.stl)
                 same = kept.get((name, os.path.normcase(os.path.normpath(p.stl))))
                 if same is not None:
-                    plate.use, plate.gap, part.use, part.seam, part.source, part.own = same
+                    plate.use, plate.gap, part.use, part.seam, part.support, part.source, part.own = same
             else:
                 part.path = _source_path(scene, project, plate, p.source, os.path.dirname(path))
                 problems.append("%s: %s not found below the STL root, %s" % (p.name, p.source, p.note))
@@ -1035,8 +1088,8 @@ def import_3mf(operator, context, path, old, plate_paths, stl_folder):
 
 def _settings_to_objects(project):
     """After Update from 3MF: the parts that follow an object's setup came back with what Orca has. When all of an
-    object's parts in the project agree, that becomes the object's setup (its seam stays); otherwise those parts
-    keep what they came back with as their Own setup, marked. Returns log lines."""
+    object's parts in the project agree, that becomes the object's setup (its seam and support stay); otherwise
+    those parts keep what they came back with as their Own setup, marked. Returns log lines."""
     groups = {}
     for plate in project.plates:
         for part in plate.parts:
@@ -1054,6 +1107,7 @@ def _settings_to_objects(project):
             continue
         for p in parts:
             p.seam = shared.seam
+            p.support = shared.support
             p.own = True
             props.set_mark(p, 'WARNING', "came back from Orca set up differently from the other parts of object "
                                          "%s: kept as its own setup" % obj.name)
@@ -1099,6 +1153,7 @@ def project_spec(context, project, painted):
     settings = scene.orca_reload
     problems = []
     lines = {}
+    marks = {}
     plates = []
     used = [(i, p) for i, p in enumerate(project.plates) if p.use]
     for plate_no, (plate_index, plate) in enumerate(used):
@@ -1121,6 +1176,21 @@ def project_spec(context, project, painted):
                                                                   problem))
                 else:
                     seam = _seam_function(line, settings, painted, who)
+            painters = []  # a helper's marks go over the ones on the object itself
+            for marked, helper in ((setup.support, True), (part.source, False)):
+                if marked is None or (not helper and marked == setup.support):
+                    continue
+                who = (marked.as_pointer(), helper)
+                if who not in marks:
+                    faces, problem = blender_supports.support_faces(marked, context, helper)
+                    marks[who] = (supports.SupportPainter(faces, settings.snap_distance) if faces else None, problem)
+                painter, problem = marks[who]
+                if problem:
+                    problems.append("plate %d, %s: support object %s %s" % (plate_no + 1, part.label(), marked.name,
+                                                                            problem))
+                elif painter is not None:
+                    painters.append((painter, marked.name, who))
+            support = _support_function(painters, painted, _supports_off(project, setup)) if painters else None
             stl = props.part_path(scene, project, plate, part)
             modifiers = []
             for modifier in part.modifiers:
@@ -1137,7 +1207,8 @@ def project_spec(context, project, painted):
             parts.append(build3mf.PartSpec(part.label(), stl, setup.up, setup.angle, part.copies, seam,
                                            mirror=setup.mirror, source=_source_file(scene, project, stl),
                                            spots=props.spots(part), object_meta=props.pairs(setup.orca_object),
-                                           part_meta=props.pairs(setup.orca_part), modifiers=modifiers))
+                                           part_meta=props.pairs(setup.orca_part), modifiers=modifiers,
+                                           support=support))
             parts[-1].where = (plate_index, part_index)  # to mark the tab's part after the build
         plates.append(build3mf.PlateSpec(plate.name, plate.gap, parts, meta=props.pairs(plate.orca_meta)))
     template = props.absolute(project.template)
@@ -1182,6 +1253,31 @@ def _seam_function(line, settings, painted, who):
     return paint
 
 
+def _support_function(painters, painted, off):
+    def paint(path, mesh):
+        total, notes = None, []
+        for painter, name, who in painters:
+            key = (os.path.normcase(path), who, "support", painter.snap)
+            if key not in painted:
+                painted[key] = painter.paint(mesh.verts, mesh.tris)
+            result = painted[key]
+            if result is None:
+                notes.append("the support faces of %s are not on this part (further than the snap distance)" % name)
+                continue
+            notes.append(result.note(name))
+            total = result if total is None else supports.combine(total, result)
+        if off and total is not None and total.supports:
+            notes.append("supports are off in the process settings, so Orca will not print them")
+        return total.strings if total is not None else {}, "; ".join(notes)
+    return paint
+
+
+def _supports_off(project, setup):
+    """True when the saved process settings, or the part's own, have Orca's supports off."""
+    value = dict(props.pairs(setup.orca_object)).get("enable_support")
+    return (value if value is not None else _profile_value(project, "enable_support")) == "0"
+
+
 def _show_log(context, lines):
     """The lines go to the Info panel and the text REPORT_TEXT."""
     log = context.window_manager.orca_reload_log
@@ -1191,6 +1287,7 @@ def _show_log(context, lines):
         item.text = text
         low = text.lower()
         item.icon = ('ERROR' if "problem:" in low or "not written" in low or "not on this part" in low
+                     or "supports are off" in low
                      else 'FILE_3D' if not text.startswith(" ") else 'BLANK1')
     block = bpy.data.texts.get(REPORT_TEXT) or bpy.data.texts.new(REPORT_TEXT)
     block.clear()
@@ -1334,8 +1431,9 @@ def _build_steps(operator, context, projects):
                     yield done, total, "Part %d/%d" % (part_no, part_total)
                     try:  # read and paint now, so the build below finds them ready; it reports any problem
                         mesh, _ = build3mf._load(part, stl_cache)
-                        if part.seam:
-                            part.seam(part.stl, mesh)
+                        for paint in (part.support, part.seam):
+                            if paint:
+                                paint(part.stl, mesh)
                     except (reload3mf.ReloadError, OSError, ValueError):
                         pass
                     done += 1
@@ -1391,4 +1489,4 @@ classes = (ORCA_OT_list_action, ORCA_OT_copy_action, ORCA_OT_add_parts, ORCA_OT_
            ORCA_OT_overwrite, ORCA_OT_browse_root, ORCA_OT_browse_template, ORCA_OT_import_project,
            ORCA_OT_update_from_3mf, ORCA_OT_add_from_combi, ORCA_OT_update_from_combi, ORCA_OT_own_setup,
            ORCA_OT_load_profiles, ORCA_OT_load_json, ORCA_OT_modifier, ORCA_OT_apply_preset, ORCA_OT_object_setting, ORCA_OT_build,
-           ORCA_OT_cancel_build, ORCA_OT_clear_log)
+           ORCA_OT_cancel_build, ORCA_OT_clear_log, ORCA_OT_mark_support)

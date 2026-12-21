@@ -37,6 +37,7 @@ jobs:
         run: |
           python -I tests/test_build.py
           python -I tests/test_seams.py
+          python -I tests/test_supports.py
           python -I tests/test_blender.py
           python -I tests/test_reload.py
           python -I tests/test_paths.py
