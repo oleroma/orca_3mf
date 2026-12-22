@@ -1,16 +1,32 @@
-"""Tests for supports.py (marked faces to Orca support painting). Plain Python, no Blender:
+"""Tests for supports.py (marked faces to Orca support painting). Needs numpy, not Blender (Blender's own Python has it):
 
     python -I tests/test_supports.py
 """
 import os
+import shutil
+import struct
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "orca_3mf"))
 
+import reload3mf  # noqa: E402
 import seams  # noqa: E402
-from supports import BLOCKER, ENFORCER, NONE, SupportPainter, combine  # noqa: E402
+import supports  # noqa: E402
+from supports import BLOCKER, ENFORCER, NONE, combine  # noqa: E402
+
+
+def SupportPainter(faces, snap=1.0):
+    """The painter of faces made by face()."""
+    points, owners, states = [], [], []
+    for number, (_, tris, state) in enumerate(faces):
+        states.append(state)
+        for tri in tris:
+            owners.append(number)
+            points += tri
+    return supports.SupportPainter(supports.Faces(points, range(len(points)), owners, states), snap)
 
 
 def quad(x0, x1, y0, y1, z=0.0, up=True):
@@ -108,6 +124,39 @@ class SupportPainterTest(unittest.TestCase):
         faces = box(10)
         self.assertIsNone(SupportPainter(faces).paint(*mesh(faces)))
         self.assertIsNone(SupportPainter([]).paint(*mesh(faces)))
+
+
+class SavedMarksTests(unittest.TestCase):
+    """The marks Combi Export saves in an STL."""
+
+    HEAD = b"Batch STL Fast Export orca_support"
+
+    def write(self, marks, head=HEAD, extra=b""):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        path = os.path.join(folder, "part.stl")
+        a, b, c, d = (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)
+        shapes = [(a, b, c), (a, a, d), (a, c, d), (b, c, d)]  # the second one has two equal corners
+        with open(path, "wb") as f:
+            f.write(head.ljust(80, b"\0") + struct.pack("<I", len(shapes)))
+            for shape, mark in zip(shapes, marks):
+                f.write(struct.pack("<12fH", 0, 0, 0, *(v for p in shape for v in p), mark))
+            f.write(extra)
+        return path
+
+    def test_marks_follow_the_triangles_the_build_reads(self):
+        path = self.write([0, 1, 1, 2])
+        mesh, dropped = reload3mf.read_stl(path)
+        self.assertEqual((mesh.triangle_count, dropped), (3, 1))
+        saved = supports.saved_marks(path)
+        self.assertEqual(saved.trees, {1: 1, 2: 2})
+        self.assertEqual(saved.paint(mesh.verts, mesh.tris).strings, {1: "4", 2: "8"})
+
+    def test_no_marks_and_not_saved_are_told_apart(self):
+        self.assertEqual(supports.saved_marks(self.write([0, 0, 0, 0])).trees, {})
+        self.assertIsNone(supports.saved_marks(self.write([1, 1, 1, 1], head=b"Batch STL Fast Export")))
+        self.assertIsNone(supports.saved_marks(self.write([1, 1, 1, 1], extra=b"x")))
+        self.assertIsNone(supports.saved_marks("missing.stl"))
 
 
 if __name__ == "__main__":
