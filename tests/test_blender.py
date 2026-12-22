@@ -234,7 +234,7 @@ class OrcaTabTest(unittest.TestCase):
     def test_faces_marked_on_the_object_are_painted_as_support(self):
         self.add_project()
         part = self.add_part()
-        self.assertIn("no support marks read for box.stl: not linked", self.build())
+        self.assertIn("no support marks read for box.stl: Combi Export is not installed", self.build())
         part.source = self.part
         self.assertNotIn("no support marks read", self.build())
         # The buttons, in Edit Mode
@@ -276,6 +276,49 @@ class OrcaTabTest(unittest.TestCase):
         bpy.ops.object.mode_set(mode='OBJECT')
         self.build()
         self.assertEqual(self.painted_triangles("paint_supports"), [])
+
+    def test_build_links_parts_to_their_objects_through_combi(self):
+        scene = bpy.context.scene
+        for d in self.part.data.attributes.new("orca_support", 'BOOLEAN', 'FACE').data:
+            d.value = True
+        other = os.path.join(self.dir, "stl", "GripV", "parts", "by_hand.stl")
+        shutil.copy(self.stl, other)
+        self.fake_combi([("GripV/parts", "box.stl", self.part)])
+        project = self.add_project()  # no Combi preset picked
+        part = self.add_part(angle=math.radians(90))
+        hand = self.add_part(path="parts/by_hand.stl")
+        report = self.build()
+        self.assertIn("linked to object box: box.stl", report)
+        self.assertIn("support on 12 triangles from box", report)
+        self.assertIn("no support marks read for by_hand.stl", report)
+        self.assertEqual((part.source, part.own, hand.source), (self.part, False, None))
+        self.assertAlmostEqual(self.part.orca_reload_setup.angle, math.radians(90), places=5)
+        # Set up differently from what the object has by now: linked, and it keeps its own
+        third = self.add_part(up=(0, -1, 0))
+        report = self.build()
+        self.assertIn("kept as its own setup", report)
+        self.assertEqual((third.source, third.own, tuple(third.up)), (self.part, True, (0, -1, 0)))
+        self.assertNotIn("linked to object", self.build())
+        # Two presets writing one file from different objects: not guessed
+        other_preset = scene.batch_stl_presets.add()
+        other_preset.uid = other_preset.name = "u2"
+        self.addCleanup(scene.batch_stl_presets.clear)
+        cutter = mesh_object("cutter", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], faces=[(0, 1, 2)])
+        targets = sys.modules["bl_ext.fake.combi_export.targets"]
+        targets.iter_export_objects = lambda scene, preset, ovrs: [
+            (0, None, ("GripV/parts", "by_hand.stl"), self.part if preset.uid == "u1" else cutter, [])]
+        self.assertIn("from different objects (box, cutter)", self.build())
+        self.assertIsNone(hand.source)
+        project.combi_preset = "u2"  # the project's own preset decides
+        self.assertIn("linked to object cutter: by_hand.stl", self.build())
+        hand.source = None
+        # Combi failing does not stop the build
+        def broken(*args):
+            raise RuntimeError("no node group")
+        targets.iter_export_objects = broken
+        self.assertIn("Combi could not list the files of its preset", self.build())
+        self.assertTrue(os.path.isfile(self.out()))
+        self.assertEqual(len(project.plates[0].parts), 3)
 
     def test_support_helper_is_painted_over_the_object(self):
         self.add_project()

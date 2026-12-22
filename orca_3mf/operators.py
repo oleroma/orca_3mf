@@ -768,6 +768,53 @@ def _link(part, obj, where, lines, counts):
         lines.append("  %s: follows the setup of object %s" % (where, obj.name))
 
 
+def link_unlinked(scene, project, cache):
+    """Before a build: links the ticked parts without an object to the one Combi exports their STL from, asking the
+    project's Combi preset first, then the others. Nothing but the link changes, so each part still builds as it was
+    set up. cache: {preset key: its files}, kept for the other projects of the build. Returns log lines."""
+    parts = [(plate, part) for plate in project.plates if plate.use for part in plate.parts
+             if part.use and part.path and part.source is None]
+    if not parts or not combi.available(scene):
+        return []
+    lines, linked = [], {}
+
+    def files(key, name):
+        if key not in cache:
+            cache[key] = {}
+            try:
+                for path, obj in combi.files(scene, combi.find_preset(scene, key)):
+                    cache[key][os.path.normcase(os.path.normpath(path))] = obj
+            except Exception as e:  # Combi's own code: whatever goes wrong there must not stop the build
+                lines.append("  Combi could not list the files of its preset %s: %s" % (name, e))
+        return cache[key]
+
+    own = [p for p in combi.presets(scene) if p[0] == project.combi_preset]
+    others = [p for p in combi.presets(scene) if p[0] != project.combi_preset]
+    for presets in (own, others):
+        left = []
+        for plate, part in parts:
+            path = os.path.normcase(os.path.normpath(props.part_path(scene, project, plate, part)))
+            found = {obj.name: obj for obj in (files(*p).get(path) for p in presets) if obj is not None}
+            if len(found) != 1:
+                if found:
+                    lines.append("  %s: Combi's presets write it from different objects (%s), so it is not linked"
+                                 % (part.label(), ", ".join(sorted(found))))
+                left.append((plate, part))
+                continue
+            (name, obj), = found.items()
+            if props.link_part(part, obj):
+                lines.append("  %s: %s" % (part.label(), part.mark_note))
+            linked.setdefault(name, []).append(part.label())
+        parts = left
+    return ["  linked to object %s: %s" % (name, _some(labels)) for name, labels in linked.items()] + lines
+
+
+def _some(names):
+    """The names, each once, at most five of them."""
+    names = list(dict.fromkeys(names))
+    return ", ".join(names[:5]) + (", and %d more" % (len(names) - 5) if len(names) > 5 else "")
+
+
 class ORCA_OT_browse_part(bpy.types.Operator):
     bl_idname = "orca_reload.browse_part"
     bl_label = "Pick STL"
@@ -1272,16 +1319,15 @@ def _support_function(painters, painted, off):
     return paint
 
 
-def _unlinked(project):
+def _unlinked(scene, project):
     """Report line naming the ticked parts that Build has no object to read support marks from, if there are any."""
     names = [part.label() for plate in project.plates if plate.use for part in plate.parts
              if part.use and part.source is None and part.support is None]
     if not names:
         return []
-    names = list(dict.fromkeys(names))
-    more = ", and %d more" % (len(names) - 5) if len(names) > 5 else ""
-    return ["  no support marks read for %s%s: not linked to a Blender object (Update from Combi links them, or pick "
-            "the object in Support)" % (", ".join(names[:5]), more)]
+    why = ("their object is not known from Combi's presets" if combi.available(scene)
+           else "Combi Export is not installed, so their object is not known")
+    return ["  no support marks read for %s: %s (pick it in Support)" % (_some(names), why)]
 
 
 def _supports_off(project, setup):
@@ -1407,7 +1453,7 @@ def _build_steps(operator, context, projects):
     Each project then reads its parts' STLs and paints their seams one per step, and writes its 3MF in a step of
     its own. Stopped early (closed), it still writes the log of what it built."""
     scene = context.scene
-    stl_cache, painted = {}, {}
+    stl_cache, painted, combi_files = {}, {}, {}
     by_path = {}
     for project in projects:
         key = os.path.normcase(os.path.abspath(props.project_path(scene, project)))
@@ -1421,12 +1467,13 @@ def _build_steps(operator, context, projects):
                                        "  problem: same 3MF file as %s" % others, "  not written"]))
             continue
         props.name_untitled_plates(project)
+        links = link_unlinked(scene, project, combi_files)
         spec, problems = project_spec(context, project, painted)
         if problems:
-            jobs.append((project.name, None, [spec.shown(spec.path)] + ["  problem: %s" % p for p in problems] +
-                         ["  not written"]))
+            jobs.append((project.name, None, [spec.shown(spec.path)] + links +
+                         ["  problem: %s" % p for p in problems] + ["  not written"]))
         else:
-            jobs.append((project.name, spec, _unlinked(project)))
+            jobs.append((project.name, spec, links + _unlinked(scene, project)))
     total = sum(sum(len(plate.parts) for plate in spec.plates) + 1 for _, spec, _ in jobs if spec)
     part_total = sum(len(plate.parts) for _, spec, _ in jobs if spec for plate in spec.plates)
     project_total = sum(1 for _, spec, _ in jobs if spec)
