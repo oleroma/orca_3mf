@@ -22,7 +22,7 @@ The setup is saved in the .blend file. The tab is laid out like Combi Export: th
 | Info | The log of the last build or import, and a short guide. |
 | Projects | One row per 3MF file: its Build button, tick, name and folder. Below the list, the active project's STL folder, **Settings from**, **Update from 3MF**, **Combi preset** with **Update from Combi** (when Combi Export is installed), **Plate names are folders** and **Save in same folder** (shows **(overwrite)**, ticked or not, when the project's 3MF is already there). |
 | Plates | One row per Orca plate: tick, number, name, **gap** and STL folder. |
-| Parts | One row per part: tick, name (as Orca lists it), copies, seam mark and STL path. A red path means the STL is not there. Below the list, the active part's **Up**, **Turn**, **Mirror**, **Seam** and **Copies** (open it for each copy's X, Y and Turn). |
+| Parts | One row per part: tick, name (as Orca lists it), copies, seam mark and STL path. A red path means the STL is not there. Below the list, the active part's **Up**, **Turn**, **Mirror**, **Seam**, **Support** and **Copies** (open it for each copy's X, Y and Turn). |
 
 The roots can be absolute (`D:\Grip\stl`, `/home/olex/Grip/stl`) or relative to the .blend file's folder: `../stl` and Blender's `//../stl` are the same folder. Folders can be written with `/` or `\` on Windows and Linux alike, so a .blend set up on one works on the other. The folder button next to STL root, 3MF root, Builds folder and **Settings from** saves the picked folder or file in that relative form (`../stl`); it stays absolute while the .blend is not saved, or when it is on another drive.
 
@@ -37,7 +37,7 @@ Pick the project's **Combi preset** (renaming the preset in Combi keeps the link
 - **Add from Combi** (under the Parts list) lists every file the preset writes, as Combi itself says, with its folder and the Blender object it comes from. Tick the ones to put on the active plate. Files already on the plate are greyed out; red ones are not exported yet. A project with no parts yet takes the folder the preset's files share as its STL folder.
 - **Update from Combi** checks every part of the project against the preset's files. A part whose file is gone is linked again when exactly one file of the preset has its name. Parts Combi no longer writes (the file on disk is old), or has not exported yet, are marked yellow; parts with no file red. No plate or part is added or removed.
 
-**Setup on the object.** A part added with Add from Combi, or checked by Update from Combi, is linked to the Blender object Combi exports it from. Its **Up**, **Turn**, **Mirror**, **Seam** and Orca part settings are then the object's (saved with the object in the .blend): set them once and every tolerance variant, on every plate of every project, follows. The part box shows `Object: button` and how many parts share it. **Own setup** on a part keeps its own values instead (starting from the object's); untick it to follow the object again. Copies and where each copy stands stay per part. Update from 3MF brings Orca's part settings back onto the object when all its parts agree; when they differ, each of those parts keeps what Orca had as its own setup, marked yellow. Parts picked by hand keep their own setup, as before.
+**Setup on the object.** A part added with Add from Combi, checked by Update from Combi, or built while one of Combi's presets writes its STL, is linked to the Blender object Combi exports it from. Its **Up**, **Turn**, **Mirror**, **Seam**, **Support** and Orca part settings are then the object's (saved with the object in the .blend): set them once and every tolerance variant, on every plate of every project, follows. The part box shows `Object: button` and how many parts share it. **Own setup** on a part keeps its own values instead (starting from the object's); untick it to follow the object again. Copies and where each copy stands stay per part. Update from 3MF brings Orca's part settings back onto the object when all its parts agree; when they differ, each of those parts keeps what Orca had as its own setup, marked yellow. Parts picked by hand keep their own setup, as before.
 
 Give every file its own name: let Combi add a tag per tolerance (`button_loose.stl`, `button_tight.stl`) rather than only a folder. Orca usually keeps only a part's file name, and Import and Update from 3MF take a file by its name only when exactly one file below the project's STL folder has it.
 
@@ -68,6 +68,15 @@ Pick a curve or a mesh in a part's **Seam** field, drawn on that part's surface 
 
 The line is snapped onto the part's surface within **Snap**, so one line serves the tight, default and loose versions of a part: give all of them the same Seam. Orca puts the seam where each layer's perimeter crosses the painted strip.
 
+## Supports
+
+Say where Orca must put supports, or must not, on faces in Blender. Build writes it as Orca's own support painting. Two ways, which also work together:
+
+- **On the part's object**: in Edit Mode, select the faces and press **Support** or **Blocker** in the part box; **Clear** removes the mark, and the two arrows select the faces already marked. Every part exported from (linked to) that object gets them.
+- **With a helper**: a mesh lying on the part's surface, for example a few faces duplicated from it, picked in the part's **Support** field. All its faces are support; when some are marked with the buttons, only those count. Where it overlaps marks on the object itself, the helper wins.
+
+The marks are a face attribute called `orca_support` (0 nothing, 1 support, 2 blocker), read after the modifiers, so Geometry Nodes can write it too (Store Named Attribute, on faces). They go to the nearest surface within **Snap** that looks the same way, so they serve the tight, default and loose versions of a part. Paint added in Orca does not come back with Update from 3MF. Supports must be on in the process settings for Orca to print them; the log says when they are off. A part not linked to its object yet is linked by Build, which asks Combi's presets (the project's own first) which object its STL comes from. When none of them writes that STL, the part gets no marks and the log names it: pick its object in **Support**.
+
 ## Build
 
 1. Export the STLs with Combi Export.
@@ -84,7 +93,7 @@ Build never reads the old 3MF: everything comes from the .blend. Import saved th
 - each part's own settings (for example wall loops or infill set on a part in Orca)
 - where each copy stands, and its turn
 
-The meshes come fresh from the STLs and the seams from the Seam lines, so what belongs to Orca's old meshes is not kept: painting, variable layer heights, height ranges, brim ears and per-layer custom G-code. Import lists what it left out. Objects made of several STLs are not built, except a part with modifiers.
+The meshes come fresh from the STLs the seams from the Seam lines and the supports from the marked faces, so what belongs to Orca's old meshes is not kept: painting done in Orca, variable layer heights, height ranges, brim ears and per-layer custom G-code. Import lists what it left out. Objects made of several STLs are not built, except a part with modifiers.
 
 **Modifiers**: a part can carry STLs as modifiers (also negative parts, support enforcers and blockers). In the part box, **Modifiers: Add STL** picks them; each has a Use tick, its kind and, for a modifier, its own Orca settings (for example `sparse_infill_density = 100%` for reinforcers). Build puts them inside the part's object, where they stand next to the part in the STLs, so export them from the same place as the part. Import and Update from 3MF bring back modifiers that have a source STL; ones without (painted or made in Orca) are listed as not kept.
 
@@ -113,7 +122,9 @@ The parts list marks a part red when its STL is missing or nothing sure was foun
 | `layout.py` | Up axis and turn to a rotation, footprints, nesting, and Orca's plate grid. No Blender needed. |
 | `reload3mf.py` | Reads Orca projects and reloads STLs into them. Also runs on its own from the command line, see below. No Blender needed. |
 | `seams.py` | Seam lines to Orca's seam painting: each triangle near the line is split until the painted strip follows it. No Blender needed. |
+| `supports.py` | Marked faces to Orca's support painting: each triangle on the border of a marked area is split until it follows it. No Blender needed. |
 | `blender_seams.py` | Reads a seam line from a curve or mesh. |
+| `blender_supports.py` | Reads the marked faces of an object or a helper. |
 | `paths.py` | Roots and folders to absolute paths, with Windows or Linux separators. No Blender needed. |
 | `props.py` | What the .blend saves. |
 | `operators.py`, `ui.py` | The tab's buttons and panels. |
@@ -144,6 +155,7 @@ The second line does every `.3mf` under that folder. Options: `-o FILE`, `--out-
 ```
 python -I tests/test_build.py
 python -I tests/test_seams.py
+python -I tests/test_supports.py
 blender -b -P tests/test_blender.py
 python -I tests/test_reload.py
 python -I tests/test_paths.py

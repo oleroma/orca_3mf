@@ -27,6 +27,7 @@ os.environ["BLENDER_USER_RESOURCES"] = _USER
 sys.dont_write_bytecode = True
 
 import bpy  # noqa: E402
+import bmesh  # noqa: E402  (comes with bpy)
 import addon_utils  # noqa: E402  (comes with bpy)
 
 sys.path.insert(0, HERE)
@@ -151,11 +152,11 @@ class OrcaTabTest(unittest.TestCase):
     def out(self):
         return os.path.join(self.dir, "orca", "GripV", "GripV_parts.3mf")
 
-    def painted_triangles(self):
+    def painted_triangles(self, attribute="paint_seam"):
         with zipfile.ZipFile(self.out()) as z:
             name = [n for n in z.namelist() if n.startswith("3D/Objects/")][0]
             tris = re.findall(r"<triangle ([^>]*)/>", z.read(name).decode())
-        return [i for i, t in enumerate(tris) if "paint_seam" in t]
+        return [i for i, t in enumerate(tris) if attribute in t]
 
     def top_face(self):
         """Indices of the STL's triangles on the top face (z = 10)."""
@@ -226,6 +227,153 @@ class OrcaTabTest(unittest.TestCase):
         report = self.build()
         self.assertIn("seam line Stray is not on this part", report)
         self.assertTrue(os.path.exists(self.out()))
+
+    def bottom_faces(self, obj):
+        return [p.index for p in obj.data.polygons if all(abs(obj.data.vertices[v].co.z) < 1e-6 for v in p.vertices)]
+
+    def test_faces_marked_on_the_object_are_painted_as_support(self):
+        self.add_project()
+        part = self.add_part()
+        self.assertIn("no support marks read for box.stl: Combi Export is not installed", self.build())
+        part.source = self.part
+        self.assertNotIn("no support marks read", self.build())
+        # The buttons, in Edit Mode
+        bottom = self.bottom_faces(self.part)
+        self.assertFalse(bpy.ops.orca_reload.mark_support.poll())
+        bpy.context.view_layer.objects.active = self.part
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_all(action='DESELECT')
+        bm = bmesh.from_edit_mesh(self.part.data)
+        bm.faces.ensure_lookup_table()
+        for i in bottom:
+            bm.faces[i].select_set(True)
+        self.assertEqual(bpy.ops.orca_reload.mark_support(mark='SUPPORT'), {'FINISHED'})
+        report = self.build()  # still in Edit Mode
+        self.assertIn("support on 2 triangles from box", report)
+        self.assertEqual(self.painted_triangles("paint_supports"), bottom)
+        bpy.ops.mesh.select_all(action='DESELECT')
+        self.assertEqual(bpy.ops.orca_reload.mark_support(mark='SUPPORT', select=True), {'FINISHED'})
+        bpy.ops.object.mode_set(mode='OBJECT')
+        self.assertEqual([p.index for p in self.part.data.polygons if p.select], bottom)
+        self.assertEqual([d.value for d in self.part.data.attributes["orca_support"].data],
+                         [int(p.index in bottom) for p in self.part.data.polygons])
+        # A seam on the same part stays next to it
+        part.source.orca_reload_setup.seam = curve_object("SeamTop", [(26, -40, 10), (34, -40, 10)])
+        self.build()
+        self.assertEqual((self.painted_triangles(), self.painted_triangles("paint_supports")),
+                         (self.top_face(), bottom))
+        # The log says when supports are off
+        project = bpy.context.scene.orca_reload.projects[0]
+        self.part.orca_reload_setup.orca_object = '[["enable_support", "0"]]'
+        self.assertIn("supports are off", self.build())
+        self.part.orca_reload_setup.orca_object = '[["enable_support", "1"]]'
+        self.assertNotIn("supports are off", self.build())
+        self.assertEqual(len(project.plates[0].parts), 1)
+        # Cleared: nothing is painted
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_all(action='SELECT')
+        bpy.ops.orca_reload.mark_support(mark='NONE')
+        bpy.ops.object.mode_set(mode='OBJECT')
+        self.build()
+        self.assertEqual(self.painted_triangles("paint_supports"), [])
+
+    def test_build_links_parts_to_their_objects_through_combi(self):
+        scene = bpy.context.scene
+        for d in self.part.data.attributes.new("orca_support", 'BOOLEAN', 'FACE').data:
+            d.value = True
+        other = os.path.join(self.dir, "stl", "GripV", "parts", "by_hand.stl")
+        shutil.copy(self.stl, other)
+        self.fake_combi([("GripV/parts", "box.stl", self.part)])
+        project = self.add_project()  # no Combi preset picked
+        part = self.add_part(angle=math.radians(90))
+        hand = self.add_part(path="parts/by_hand.stl")
+        report = self.build()
+        self.assertIn("linked to object box: box.stl", report)
+        self.assertIn("support on 12 triangles from box", report)
+        self.assertIn("no support marks read for by_hand.stl", report)
+        self.assertEqual((part.source, part.own, hand.source), (self.part, False, None))
+        self.assertAlmostEqual(self.part.orca_reload_setup.angle, math.radians(90), places=5)
+        # Set up differently from what the object has by now: linked, and it keeps its own
+        third = self.add_part(up=(0, -1, 0))
+        report = self.build()
+        self.assertIn("kept as its own setup", report)
+        self.assertEqual((third.source, third.own, tuple(third.up)), (self.part, True, (0, -1, 0)))
+        self.assertNotIn("linked to object", self.build())
+        # Two presets writing one file from different objects: not guessed
+        other_preset = scene.batch_stl_presets.add()
+        other_preset.uid = other_preset.name = "u2"
+        self.addCleanup(scene.batch_stl_presets.clear)
+        cutter = mesh_object("cutter", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], faces=[(0, 1, 2)])
+        targets = sys.modules["bl_ext.fake.combi_export.targets"]
+        targets.iter_export_objects = lambda scene, preset, ovrs: [
+            (0, None, ("GripV/parts", "by_hand.stl"), self.part if preset.uid == "u1" else cutter, [])]
+        self.assertIn("from different objects (box, cutter)", self.build())
+        self.assertIsNone(hand.source)
+        project.combi_preset = "u2"  # the project's own preset decides
+        self.assertIn("linked to object cutter: by_hand.stl", self.build())
+        hand.source = None
+        # Combi failing does not stop the build
+        def broken(*args):
+            raise RuntimeError("no node group")
+        targets.iter_export_objects = broken
+        self.assertIn("Combi could not list the files of its preset", self.build())
+        self.assertTrue(os.path.isfile(self.out()))
+        self.assertEqual(len(project.plates[0].parts), 3)
+
+    def test_support_helper_is_painted_over_the_object(self):
+        self.add_project()
+        part = self.add_part()
+        # Without marks a helper is support all over; hidden with the eye icon it still counts
+        helper = mesh_object("Pad", [(25, -45, 0), (35, -45, 0), (35, -35, 0), (25, -35, 0)], faces=[(0, 1, 2, 3)])
+        helper.hide_set(True)
+        part.support = helper
+        bottom = self.bottom_faces(self.part)
+        self.assertIn("support on 2 triangles from Pad", self.build())
+        self.assertEqual(self.painted_triangles("paint_supports"), bottom)
+        self.assertTrue(helper.hide_get())
+        # Marked as blocker, over the object's own support
+        helper.data.attributes.new("orca_support", 'INT', 'FACE').data[0].value = 2
+        part.source = self.part
+        part.own = True
+        for d in self.part.data.attributes.new("orca_support", 'BOOLEAN', 'FACE').data:
+            d.value = True  # as Geometry Nodes may write it
+        report = self.build()
+        self.assertIn("support blocker on 2 triangles from Pad; support on 12 triangles from box", report)
+        with zipfile.ZipFile(self.out()) as z:
+            name = [n for n in z.namelist() if n.startswith("3D/Objects/")][0]
+            text = z.read(name).decode()
+        self.assertEqual((text.count('paint_supports="8"'), text.count('paint_supports="4"')), (2, 10))
+        # Away from the part: written, with a warning. Unusable: not written
+        helper.location.z = -50
+        bpy.context.view_layer.update()
+        self.assertIn("the support faces of Pad are not on this part", self.build())
+        part.support = mesh_object("Line", [(0, 0, 0), (1, 0, 0)], edges=[(0, 1)])
+        os.remove(self.out())
+        self.assertIn("support object Line has no faces", self.build())
+        self.assertFalse(os.path.exists(self.out()))
+
+    def test_support_marks_follow_modifiers_and_a_mirrored_object(self):
+        from bl_ext.orca_test.orca_3mf import blender_supports
+        from bl_ext.orca_test.orca_3mf.supports import SupportPainter
+        bottom = self.bottom_faces(self.part)
+        attribute = self.part.data.attributes.new("orca_support", 'INT', 'FACE')
+        for i in bottom:
+            attribute.data[i].value = 1
+        self.part.modifiers.new("Bevel", 'BEVEL').width = 0.5
+        self.part.scale.x = -1
+        bpy.context.view_layer.update()
+        faces, problem = blender_supports.support_faces(self.part, bpy.context)
+        self.assertIsNone(problem)
+        verts, tris = [], []
+        for _, cut, _ in faces:
+            for tri in cut:
+                for p in tri:
+                    tris.append(len(verts) // 3)
+                    verts += p
+        result = SupportPainter(faces).paint(verts, tris)
+        zs = [verts[3 * tris[3 * t + k] + 2] for t in result.strings for k in range(3)]
+        self.assertLess(min(zs), 0.001)
+        self.assertLess(max(zs), 0.6)
 
     def test_nurbs_seam_follows_the_smooth_curve(self):
         from bl_ext.orca_test.orca_3mf import blender_seams
