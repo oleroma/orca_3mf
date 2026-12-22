@@ -9,8 +9,10 @@ in the part's Support field. A helper without any marks is support all over.
 """
 import bmesh
 import bpy  # noqa: F401  (the add-on runs in Blender)
+import numpy as np
 
 from .blender_seams import eye_unhidden
+from .supports import Faces
 
 FACE_ATTRIBUTE = "orca_support"
 VALUE_TYPES = {'INT', 'INT8', 'BOOLEAN', 'FLOAT'}
@@ -24,13 +26,24 @@ def _attribute_problem(attribute):
     return None
 
 
-def _state(value):
-    value = int(round(value))
-    return value if value in (1, 2) else 0
+def _states(attribute):
+    """The marks of an attribute's faces: 0, 1 or 2 each."""
+    kind = {'FLOAT': np.float32, 'BOOLEAN': bool}.get(attribute.data_type, np.int32)
+    values = np.zeros(len(attribute.data), dtype=kind)
+    attribute.data.foreach_get("value", values)
+    values = np.rint(values.astype(np.float64))
+    return np.where((values == 1) | (values == 2), values, 0).astype(np.int8)
+
+
+def _read(items, name, width, kind):
+    """A property of every item of a mesh collection, as rows."""
+    values = np.empty(len(items) * width, dtype=kind)
+    items.foreach_get(name, values)
+    return values.reshape(-1, width)
 
 
 def support_faces(obj, context, helper=False):
-    """(faces for supports.SupportPainter, None) of an object, or (None, problem text). No faces: nothing marked.
+    """(supports.Faces, None) of an object, or (None, problem text). No faces: nothing marked.
     helper: without marks, every face is support."""
     if obj.type not in {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META'}:
         return None, None
@@ -49,29 +62,28 @@ def support_faces(obj, context, helper=False):
             problem = _attribute_problem(attribute) if attribute is not None else None
             if problem:
                 return None, problem
-            states = [_state(item.value) for item in attribute.data] if attribute is not None else []
-            if not any(states):
+            states = _states(attribute) if attribute is not None else np.zeros(0, dtype=np.int8)
+            if not states.any():
                 if not helper:
                     return None, None
                 if mesh is None or not len(mesh.polygons):
                     return None, "has no faces"
-                states = [1] * len(mesh.polygons)
-            mw = ob.matrix_world
-            co = [tuple(mw @ v.co) for v in mesh.vertices]
-            # A mirrored object (negative scale) turns its faces inside out: turn them back
-            order = (0, 2, 1) if mw.is_negative else (0, 1, 2)
-            tris = [[] for _ in states]
+                states = np.ones(len(mesh.polygons), dtype=np.int8)
+            mw = np.array(ob.matrix_world, dtype=np.float64)
+            points = _read(mesh.vertices, "co", 3, np.float32) @ mw[:3, :3].T + mw[:3, 3]
             mesh.calc_loop_triangles()
-            for tri in mesh.loop_triangles:
-                tris[tri.polygon_index].append(tuple(co[tri.vertices[k]] for k in order))
-            return [([co[v] for v in p.vertices], tris[p.index], states[p.index]) for p in mesh.polygons], None
+            triangles = _read(mesh.loop_triangles, "vertices", 3, np.int32)
+            if np.linalg.det(mw[:3, :3]) < 0.0:
+                triangles = triangles[:, ::-1]  # a mirrored object turns its faces inside out: turn them back
+            owners = _read(mesh.loop_triangles, "polygon_index", 1, np.int32).reshape(-1)
+            return Faces(points, triangles, owners, states), None
         finally:
             ob.to_mesh_clear()
 
 
 def _any_marked(mesh):
     attribute = mesh.attributes[FACE_ATTRIBUTE]
-    return attribute.data_type in VALUE_TYPES and any(_state(item.value) for item in attribute.data)
+    return attribute.data_type in VALUE_TYPES and bool(_states(attribute).any())
 
 
 def edit_layer(obj, create=False):

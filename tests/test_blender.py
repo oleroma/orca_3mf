@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 import zipfile
 
@@ -364,12 +365,7 @@ class OrcaTabTest(unittest.TestCase):
         bpy.context.view_layer.update()
         faces, problem = blender_supports.support_faces(self.part, bpy.context)
         self.assertIsNone(problem)
-        verts, tris = [], []
-        for _, cut, _ in faces:
-            for tri in cut:
-                for p in tri:
-                    tris.append(len(verts) // 3)
-                    verts += p
+        verts, tris = faces.points.reshape(-1).tolist(), faces.triangles.reshape(-1).tolist()
         result = SupportPainter(faces).paint(verts, tris)
         zs = [verts[3 * tris[3 * t + k] + 2] for t in result.strings for k in range(3)]
         self.assertLess(min(zs), 0.001)
@@ -899,12 +895,52 @@ class OrcaTabTest(unittest.TestCase):
         self.addCleanup(sys.modules.pop, t.__name__)
         return preset
 
+    def test_support_marks_are_read_in_the_version_of_each_stl(self):
+        """One object, two versions with other marks: each STL gets its own, and the scene ends as it was."""
+        for version in ("plain", "loose"):
+            shutil.copy(self.stl, os.path.join(self.dir, "stl", "GripV", "parts", "box_%s.stl" % version))
+        self.part.data.attributes.new("orca_support", 'INT', 'FACE')
+
+        def marks():
+            return self.part.data.attributes["orca_support"].data
+        marks()[0].value = 1  # the version the scene is left in
+
+        def value(version):
+            return types.SimpleNamespace(input_name="Menu", override_type='MENU', value_menu=version, value_string="")
+        block = types.SimpleNamespace(override_target='NODE', parent_group_ptr=None, node_name="menu")
+        self.fake_combi([("", "box_plain.stl", self.part), ("", "box_loose.stl", self.part)])
+        t = sys.modules["bl_ext.fake.combi_export.targets"]
+        t.generate_named_combinations = lambda ovrs: [([(block, value(v))], v, {}) for v in ("plain", "loose")]
+        t.export_file_parts = lambda preset, c, o, b, tags, dirs: (["GripV", "parts"], "box_%s.stl" % tags)
+        h = types.ModuleType("bl_ext.fake.combi_export.headless")
+        h.reconstruct_overrides_for_combo = lambda combo: combo
+        h.capture_baseline_states = lambda overrides, objects: ([d.value for d in marks()], [])
+
+        def set_marks(values):
+            for d, v in zip(marks(), values):
+                d.value = v
+            self.part.data.update()
+        h.apply_overrides = lambda overrides, objects: set_marks(
+            [0 if overrides[0][1].value_menu == "plain" else 1] * len(marks()))
+        h.revert_overrides = lambda states, mods, objects: set_marks(states)
+        sys.modules[h.__name__] = h
+        self.addCleanup(sys.modules.pop, h.__name__)
+
+        self.add_project()
+        part = self.add_part(path="parts/box_plain.stl")
+        for version, count in (("plain", 0), ("loose", 12)):
+            part.path = "parts/box_%s.stl" % version
+            self.build()
+            self.assertEqual(len(self.painted_triangles("paint_supports")), count, version)
+        self.assertEqual(part.source, self.part)
+        self.assertEqual([d.value for d in marks()], [1] + [0] * (len(marks()) - 1))
+
     def test_add_and_update_from_combi(self):
         from bl_ext.orca_test.orca_3mf import operators, ui
         scene = bpy.context.scene
         wm = bpy.context.window_manager
         loose = os.path.join(self.dir, "stl", "GripV", "tol", "box_loose.stl")
-        os.makedirs(os.path.dirname(loose))
+        os.makedirs(os.path.dirname(loose), exist_ok=True)
         shutil.copy(self.stl, loose)
         self.fake_combi([("GripV/parts", "box.stl", self.part), ("GripV/tol", "box_loose.stl", self.part),
                          ("GripV/tol", "box_tight.stl", self.part)])  # box_tight not exported yet
@@ -947,7 +983,7 @@ class OrcaTabTest(unittest.TestCase):
         scene = bpy.context.scene
         wm = bpy.context.window_manager
         loose = os.path.join(self.dir, "stl", "GripV", "tol", "box_loose.stl")
-        os.makedirs(os.path.dirname(loose))
+        os.makedirs(os.path.dirname(loose), exist_ok=True)
         shutil.copy(self.stl, loose)
         self.fake_combi([("GripV/parts", "box.stl", self.part), ("GripV/tol", "box_loose.stl", self.part)])
         project = self.add_project()

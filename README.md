@@ -75,7 +75,7 @@ Say where Orca must put supports, or must not, on faces in Blender. Build writes
 - **On the part's object**: in Edit Mode, select the faces and press **Support** or **Blocker** in the part box; **Clear** removes the mark, and the two arrows select the faces already marked. Every part exported from (linked to) that object gets them.
 - **With a helper**: a mesh lying on the part's surface, for example a few faces duplicated from it, picked in the part's **Support** field. All its faces are support; when some are marked with the buttons, only those count. Where it overlaps marks on the object itself, the helper wins.
 
-The marks are a face attribute called `orca_support` (0 nothing, 1 support, 2 blocker), read after the modifiers, so Geometry Nodes can write it too (Store Named Attribute, on faces). They go to the nearest surface within **Snap** that looks the same way, so they serve the tight, default and loose versions of a part. Paint added in Orca does not come back with Update from 3MF. Supports must be on in the process settings for Orca to print them; the log says when they are off. A part not linked to its object yet is linked by Build, which asks Combi's presets (the project's own first) which object its STL comes from. When none of them writes that STL, the part gets no marks and the log names it: pick its object in **Support**.
+The marks are a face attribute called `orca_support` (0 nothing, 1 support, 2 blocker), read after the modifiers, so Geometry Nodes can write it too (Store Named Attribute, on faces). When Combi exports several versions of the object, Build reads the marks in the version of each STL. They go to the nearest surface within **Snap** that looks the same way, so they serve the tight, default and loose versions of a part. Paint added in Orca does not come back with Update from 3MF. Supports must be on in the process settings for Orca to print them; the log says when they are off. A part not linked to its object yet is linked by Build, which asks Combi's presets (the project's own first) which object its STL comes from. When none of them writes that STL, the part gets no marks and the log names it: pick its object in **Support**.
 
 ## Build
 
@@ -161,6 +161,6 @@ python -I tests/test_reload.py
 python -I tests/test_paths.py
 ```
 
-`test_blender.py` needs a Python with the `bpy` module (Blender 5.2 or newer); the others need only Python. None of them open Grip.blend.
+`test_blender.py` needs a Python with the `bpy` module (Blender 5.2 or newer), `test_supports.py` one with numpy (Blender's own has it); the others need only Python. None of them open Grip.blend.
 
 The tests run on the dev PC; GitHub CI doesn't run them on push. When the PC is offline, the manual `fallback.yml` workflow runs all of them, `test_blender.py` with the `bpy` module.

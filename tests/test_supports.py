@@ -1,4 +1,4 @@
-"""Tests for supports.py (marked faces to Orca support painting). Plain Python, no Blender:
+"""Tests for supports.py (marked faces to Orca support painting). Needs numpy, not Blender (Blender's own Python has it):
 
     python -I tests/test_supports.py
 """
@@ -10,7 +10,19 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "orca_3mf"))
 
 import seams  # noqa: E402
-from supports import BLOCKER, ENFORCER, NONE, SupportPainter, combine  # noqa: E402
+import supports  # noqa: E402
+from supports import BLOCKER, ENFORCER, NONE, combine  # noqa: E402
+
+
+def SupportPainter(faces, snap=1.0):
+    """The painter of faces made by face()."""
+    points, owners, states = [], [], []
+    for number, (_, tris, state) in enumerate(faces):
+        states.append(state)
+        for tri in tris:
+            owners.append(number)
+            points += tri
+    return supports.SupportPainter(supports.Faces(points, range(len(points)), owners, states), snap)
 
 
 def quad(x0, x1, y0, y1, z=0.0, up=True):
