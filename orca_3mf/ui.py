@@ -485,6 +485,8 @@ class VIEW3D_PT_orca_reload_parts(_OrcaPanel, bpy.types.Panel):
         row.prop(setup, "seam", text="")
         row = draw_label_row(box, "Support:")
         row.prop(setup, "support", text="")
+        if part.source is None and part.support is None:
+            draw_label_row(box, "").label(text="No linked object: marked faces are not read", icon=ICONS['INFO'])
         row = draw_label_row(box, "")
         for mark, text in (('SUPPORT', "Support"), ('BLOCKER', "Blocker"), ('NONE', "Clear")):
             op = row.operator("orca_reload.mark_support", text=text)

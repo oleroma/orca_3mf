@@ -1272,6 +1272,18 @@ def _support_function(painters, painted, off):
     return paint
 
 
+def _unlinked(project):
+    """Report line naming the ticked parts that Build has no object to read support marks from, if there are any."""
+    names = [part.label() for plate in project.plates if plate.use for part in plate.parts
+             if part.use and part.source is None and part.support is None]
+    if not names:
+        return []
+    names = list(dict.fromkeys(names))
+    more = ", and %d more" % (len(names) - 5) if len(names) > 5 else ""
+    return ["  no support marks read for %s%s: not linked to a Blender object (Update from Combi links them, or pick "
+            "the object in Support)" % (", ".join(names[:5]), more)]
+
+
 def _supports_off(project, setup):
     """True when the saved process settings, or the part's own, have Orca's supports off."""
     value = dict(props.pairs(setup.orca_object)).get("enable_support")
@@ -1400,7 +1412,7 @@ def _build_steps(operator, context, projects):
     for project in projects:
         key = os.path.normcase(os.path.abspath(props.project_path(scene, project)))
         by_path.setdefault(key, []).append(project)
-    jobs = []  # (project, ProjectSpec or None, report lines when it cannot be built); the project only as a name
+    jobs = []  # (project, ProjectSpec or None, report lines when it cannot be built, or to add)
     for project in projects:
         key = os.path.normcase(os.path.abspath(props.project_path(scene, project)))
         if len(by_path[key]) > 1:
@@ -1414,7 +1426,7 @@ def _build_steps(operator, context, projects):
             jobs.append((project.name, None, [spec.shown(spec.path)] + ["  problem: %s" % p for p in problems] +
                          ["  not written"]))
         else:
-            jobs.append((project.name, spec, []))
+            jobs.append((project.name, spec, _unlinked(project)))
     total = sum(sum(len(plate.parts) for plate in spec.plates) + 1 for _, spec, _ in jobs if spec)
     part_total = sum(len(plate.parts) for _, spec, _ in jobs if spec for plate in spec.plates)
     project_total = sum(1 for _, spec, _ in jobs if spec)
@@ -1449,7 +1461,7 @@ def _build_steps(operator, context, projects):
                    os.path.normcase(os.path.abspath(spec.path))]
             if len(now) == 1 and ok:
                 _record_spots(now[0], spec)
-            lines += text + [""]
+            lines += text + problem_lines + [""]
             written += ok
             done += 1
         stopped = False

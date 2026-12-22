@@ -234,7 +234,9 @@ class OrcaTabTest(unittest.TestCase):
     def test_faces_marked_on_the_object_are_painted_as_support(self):
         self.add_project()
         part = self.add_part()
+        self.assertIn("no support marks read for box.stl: not linked", self.build())
         part.source = self.part
+        self.assertNotIn("no support marks read", self.build())
         # The buttons, in Edit Mode
         bottom = self.bottom_faces(self.part)
         self.assertFalse(bpy.ops.orca_reload.mark_support.poll())
