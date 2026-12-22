@@ -52,6 +52,42 @@ class SupportResult:
         return "%s from %s" % (", ".join(what), name)
 
 
+STL_WITH_MARKS = b"Batch STL Fast Export orca_support"  # how the header of an STL with marks from Combi Export starts
+
+
+class SavedMarks:
+    """The marks Combi Export saved in an STL. Painted like a SupportPainter, only on the mesh of that STL."""
+
+    snap = None
+
+    def __init__(self, trees):
+        self.trees = trees
+
+    def paint(self, verts, tris):
+        return SupportResult(self.trees)
+
+
+def saved_marks(path):
+    """SavedMarks of an STL file (none marked: its trees are empty), or None when no marks were saved in it."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(84)
+            if not head.startswith(STL_WITH_MARKS) or len(head) < 84:
+                return None
+            data = f.read()
+    except OSError:
+        return None  # the build reports it
+    if len(data) != 50 * int.from_bytes(head[80:], "little"):
+        return None
+    rows = np.frombuffer(data, dtype=np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("mark", "<u2")]))
+    a, b, c = (rows["corners"][:, i] for i in range(3))
+    # Reading the STL drops the triangles with two equal corners, so they do not count in the numbers
+    kept = ~((a == b).all(axis=1) | (b == c).all(axis=1) | (a == c).all(axis=1))
+    marks = rows["mark"][kept]
+    numbers = np.flatnonzero((marks == ENFORCER) | (marks == BLOCKER))
+    return SavedMarks(dict(zip(numbers.tolist(), marks[numbers].tolist())))
+
+
 def combine(over, under):
     """SupportResult of two on the same mesh: over's marks, and under's where over has none."""
     trees = dict(under.trees)

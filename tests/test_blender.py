@@ -935,6 +935,62 @@ class OrcaTabTest(unittest.TestCase):
         self.assertEqual(part.source, self.part)
         self.assertEqual([d.value for d in marks()], [1] + [0] * (len(marks()) - 1))
 
+    def test_marks_saved_in_the_stl_are_used_without_the_object(self):
+        """Marks Combi saved in the STL: Build takes them, whatever the scene says now, and looks at no version."""
+        from bl_ext.orca_test.orca_3mf import combi, supports
+        with open(self.stl, "rb") as f:
+            data = bytearray(f.read())
+        path = os.path.join(self.dir, "stl", "GripV", "parts", "box_saved.stl")
+        self.part.data.attributes.new("orca_support", 'INT', 'FACE').data[0].value = 2
+        self.add_project()
+        part = self.add_part(path="parts/box_saved.stl", source=self.part)
+
+        def never(*_args):
+            raise AssertionError("a version was set")
+        old, combi.at_version = combi.at_version, never
+        self.addCleanup(setattr, combi, "at_version", old)
+        for marks in ({}, {3: 1, 5: 2}):
+            data[:80] = supports.STL_WITH_MARKS.ljust(80, b"\0")
+            for i, mark in marks.items():
+                data[84 + 50 * i + 48] = mark
+            with open(path, "wb") as f:
+                f.write(data)
+            for part.source in (self.part, None):
+                self.build()
+                self.assertEqual(self.painted_triangles("paint_supports"), sorted(marks))
+
+    def test_only_objects_that_can_have_marks_are_looked_at(self):
+        """An object gets marks from its own mesh, or through a modifier, node group or collection; others do not."""
+        from bl_ext.orca_test.orca_3mf import blender_supports
+
+        def cube(name):
+            bpy.ops.mesh.primitive_cube_add()
+            bpy.context.object.name = name
+            return bpy.context.object
+        plain, cutter, cut, nodes, instancer, typed = (cube(n) for n in (
+            "plain", "cutter", "cut", "nodes", "instancer", "typed"))
+        cut.modifiers.new("Boolean", 'BOOLEAN').object = cutter
+        self.assertEqual(blender_supports.markable(), set())
+        cutter.data.attributes.new("orca_support", 'INT', 'FACE')
+        tree = bpy.data.node_groups.new("store", 'GeometryNodeTree')
+        self.addCleanup(bpy.data.node_groups.remove, tree)
+        tree.nodes.new('GeometryNodeStoreNamedAttribute').inputs["Name"].default_value = "orca_support"
+        nodes.modifiers.new("Nodes", 'NODES').node_group = tree
+        collection = bpy.data.collections.new("cutters")
+        self.addCleanup(bpy.data.collections.remove, collection)
+        collection.objects.link(cutter)
+        info = bpy.data.node_groups.new("info", 'GeometryNodeTree')
+        self.addCleanup(bpy.data.node_groups.remove, info)
+        info.nodes.new('GeometryNodeCollectionInfo').inputs["Collection"].default_value = collection
+        instancer.modifiers.new("Nodes", 'NODES').node_group = info
+        named = bpy.data.node_groups.new("named", 'GeometryNodeTree')
+        self.addCleanup(bpy.data.node_groups.remove, named)
+        socket = named.interface.new_socket("Name", in_out='INPUT', socket_type='NodeSocketString')
+        modifier = typed.modifiers.new("Nodes", 'NODES')
+        modifier.node_group = named
+        getattr(modifier.properties.inputs, socket.identifier).value = "orca_support"
+        self.assertEqual(blender_supports.markable(), {"cutter", "cut", "nodes", "instancer", "typed"})
+
     def test_add_and_update_from_combi(self):
         from bl_ext.orca_test.orca_3mf import operators, ui
         scene = bpy.context.scene

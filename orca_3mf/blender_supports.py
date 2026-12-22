@@ -81,6 +81,43 @@ def support_faces(obj, context, helper=False):
             ob.to_mesh_clear()
 
 
+def markable():
+    """The objects whose marks may come from somewhere: the names (name_full) of those that use, directly or through
+    other objects, collections and node groups, a mesh with the attribute or a node or modifier that names it. All
+    others have no marks in any version, so nobody has to look."""
+    for obj in bpy.data.objects:
+        if obj.type == 'MESH' and obj.mode == 'EDIT':
+            obj.update_from_editmode()
+    found = [m for m in bpy.data.meshes if FACE_ATTRIBUTE in m.attributes]
+    found += [tree for tree in bpy.data.node_groups if _names_attribute(tree)]
+    found += [obj for obj in bpy.data.objects if any(
+        FACE_ATTRIBUTE in value for m in obj.modifiers if m.type == 'NODES' for value in _strings(m))]
+    users = bpy.data.user_map()
+    seen = set(found)
+    while found:
+        for user in users.get(found.pop(), ()):
+            if user not in seen and not isinstance(user, (bpy.types.Scene, bpy.types.WindowManager)):
+                seen.add(user)
+                found.append(user)
+    return {i.name_full for i in seen if isinstance(i, bpy.types.Object)}
+
+
+def _strings(modifier):
+    """The texts a Geometry Nodes modifier gives its node group."""
+    tree = modifier.node_group
+    for item in tree.interface.items_tree if tree is not None else ():
+        if item.item_type == 'SOCKET' and item.in_out == 'INPUT' and item.socket_type == 'NodeSocketString':
+            socket = getattr(modifier.properties.inputs, item.identifier, None)
+            yield getattr(socket, "value", "")
+
+
+def _names_attribute(tree):
+    texts = [getattr(node, "string", "") for node in tree.nodes]
+    texts += [s.default_value for node in tree.nodes for s in node.inputs if s.type == 'STRING']
+    texts += [getattr(item, "default_value", "") for item in tree.interface.items_tree]
+    return any(isinstance(text, str) and FACE_ATTRIBUTE in text for text in texts)
+
+
 def _any_marked(mesh):
     attribute = mesh.attributes[FACE_ATTRIBUTE]
     return attribute.data_type in VALUE_TYPES and bool(_states(attribute).any())

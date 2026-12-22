@@ -1242,12 +1242,19 @@ def project_spec(context, project, painted, combi_files=None):
                 else:
                     seam = _seam_function(line, settings, painted, who)
             stl = props.part_path(scene, project, plate, part)
-            # An object with several versions has other faces and marks in each: read them in the one of this STL
-            version = _version(scene, project, stl, part.source, combi_files) if part.source is not None else None
             painters = []  # a helper's marks go over the ones on the object itself
             for marked, helper in ((setup.support, True), (part.source, False)):
-                if marked is None or (not helper and marked == setup.support):
+                if not helper and marked is not None and marked == setup.support:
                     continue
+                saved = None if helper else _saved_marks(stl, marks)
+                if saved is not None:  # Combi Export saved the marks in the STL: no need to look at the object
+                    if saved.trees:
+                        painters.append((saved, os.path.basename(stl), "saved"))
+                    continue
+                if marked is None or (not helper and marked.name_full not in _markable(marks)):
+                    continue
+                # An object with several versions has other faces and marks in each: read them in the one of this STL
+                version = _version(scene, project, stl, part.source, combi_files) if part.source is not None else None
                 who = (marked.as_pointer(), helper, None if version is None else version.key)
                 if who not in marks:
                     with combi.at_version(context, version, part.source):
@@ -1321,6 +1328,20 @@ def _seam_function(line, settings, painted, who):
     return paint
 
 
+def _saved_marks(stl, marks):
+    """supports.saved_marks of an STL, read once per build."""
+    key = ("saved", os.path.normcase(stl))
+    if key not in marks:
+        marks[key] = supports.saved_marks(stl)
+    return marks[key]
+
+
+def _markable(marks):
+    if "markable" not in marks:
+        marks["markable"] = blender_supports.markable()
+    return marks["markable"]
+
+
 def _support_function(painters, painted, off):
     def paint(path, mesh):
         total, notes = None, []
@@ -1343,7 +1364,8 @@ def _support_function(painters, painted, off):
 def _unlinked(scene, project):
     """Report line naming the ticked parts that Build has no object to read support marks from, if there are any."""
     names = [part.label() for plate in project.plates if plate.use for part in plate.parts
-             if part.use and part.source is None and part.support is None]
+             if part.use and part.source is None and part.support is None
+             and supports.saved_marks(props.part_path(scene, project, plate, part)) is None]
     if not names:
         return []
     why = ("their object is not known from Combi's presets" if combi.available(scene)
