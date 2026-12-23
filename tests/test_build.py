@@ -165,11 +165,49 @@ class PresetTest(unittest.TestCase):
         self.assertEqual(settings["nozzle_temperature"], ["220", "250"])
         self.assertEqual(settings["filament_settings_id"], ["PLA", "PETG tuned"])
 
+    def test_a_preset_is_named_and_listed_in_its_own_slot(self):
+        settings = json.loads(self.profiles()[build3mf.SETTINGS])
+        settings["inherits_group"] = ["P", "F1", "F2", "M"]
+        settings["different_settings_to_system"] = ["wall_loops", "", "", ""]
+        for preset, filament, group, diffs in (
+                ({"printer_settings_id": "m", "inherits": "NEW", "z_hop": ["1"]}, 0,
+                 ["P", "F1", "F2", "NEW"], ["wall_loops", "", "", "z_hop"]),
+                ({"filament_settings_id": ["f"], "inherits": "NEW", "nozzle_temperature": ["1"]}, 1,
+                 ["P", "F1", "NEW", "M"], ["wall_loops", "", "nozzle_temperature", ""]),
+                ({"print_settings_id": "p", "inherits": "NEW", "layer_height": "1"}, 0,
+                 ["NEW", "F1", "F2", "M"], ["layer_height;wall_loops", "", "", ""])):
+            profiles, _ = build3mf.apply_preset({build3mf.SETTINGS: json.dumps(settings)}, preset, filament)
+            got = json.loads(profiles[build3mf.SETTINGS])
+            self.assertEqual((got["inherits_group"], got["different_settings_to_system"]), (group, diffs))
+
+    def test_scripts_in_settings_are_named(self):
+        self.assertIn("evil.exe", build3mf.script_notes({build3mf.SETTINGS: '{"post_process": ["evil.exe"]}'})[0])
+        self.assertEqual(build3mf.script_notes({build3mf.SETTINGS: '{"post_process": [""]}'}), [])
+        self.assertIsNone(build3mf.SETTINGS_FILES.match("Metadata/filament_settings_/../../evil.txt"))
+        self.assertIsNotNone(build3mf.SETTINGS_FILES.match("Metadata/filament_settings_1.config"))
+
     def test_without_loaded_settings_a_preset_is_refused(self):
         with self.assertRaises(reload3mf.ReloadError):
             build3mf.apply_preset({}, {"print_settings_id": "x"})
         with self.assertRaises(reload3mf.ReloadError):
             build3mf.apply_preset(self.profiles(), {"layer_height": "0.2"})  # no kind
+
+
+class MatchPlatesTest(unittest.TestCase):
+    def match(self, old, new):
+        return build3mf.match_plates([(n, set(f), t) for n, f, t in old], [(n, set(f)) for n, f in new])
+
+    def test_by_name_then_a_renamed_one_by_its_files(self):
+        old = [("caps", ["a", "b"], True), ("off", ["a", "b"], False), ("body", ["c"], True)]
+        self.assertEqual(self.match(old, [("caps", ["a", "b"]), ("body", ["c"])]), [(0, True), (2, True)])
+        self.assertEqual(self.match(old, [("lids", ["c"]), ("caps", ["a"])]), [(2, True), (0, True)])
+        # New in Orca: no plate of the tab, and never the one that is not ticked
+        self.assertEqual(self.match(old, [("caps", ["a", "b"]), ("body", ["c"]), ("", ["a"])])[2], (None, False))
+
+    def test_not_sure_when_two_could_be_meant(self):
+        old = [("tight", ["a"], True), ("loose", ["a"], True)]
+        self.assertEqual(self.match(old, [("x", ["a"]), ("y", ["a"])]), [(0, False), (1, False)])
+        self.assertEqual(self.match(old, [("tight", ["a"]), ("y", ["a"])]), [(0, True), (1, True)])
 
 
 class BuildTest(unittest.TestCase):
@@ -337,13 +375,84 @@ class BuildTest(unittest.TestCase):
         plates, _ = build3mf.read_layout(self.out, finder, top=os.path.join(root, "buttons"))
         self.assertEqual([p.stl for p in plates[0][1]], [dpad, None, None])
 
+    def test_a_placed_copy_off_the_plate_stops_the_build_and_an_overlap_is_a_warning(self):
+        def spec(*spots):
+            return self.spec([build3mf.PlateSpec("p", 5, [
+                build3mf.PartSpec("a.stl", self.stls["a"], spots=list(spots))])])
+        base = build3mf.Base(template=self.template)
+        width = base.bed((256, 256))[2]
+        _, problems, _ = build3mf.plan(spec((width - 5, 50, 0.0)), base)
+        self.assertIn("copy 1 stands off the plate", problems[0])
+        for x, overlap in ((60, True), (90.5, False)):
+            s = spec((50, 50, 0.0), (x, 50, 0.0))
+            self.assertEqual(build3mf.plan(s, base)[1], [])
+            self.assertEqual(len(s.warnings), 1 if overlap else 0)
+        # Two turned bars whose boxes overlap but not they themselves
+        s = spec((50, 50, math.radians(45)), (74, 50 - 0.5, math.radians(45)))
+        s.plates[0].parts[0].spots = [(50, 50, math.radians(45)), (70, 40, math.radians(45))]
+        build3mf.plan(s, base)
+        self.assertEqual(s.warnings, [])
+
+    def reread(self):
+        return build3mf.read_project(self.out, reload3mf.SourceFinder([self.dir]))[0]
+
+    def test_what_is_not_the_plain_stl_is_named(self):
+        def built():
+            self.build(self.spec([build3mf.PlateSpec("p", 5, [build3mf.PartSpec("a.stl", self.stls["a"])])]))
+        built()
+        self.assertEqual(self.reread().plates[0].parts[0].problem, "")
+        text = self.settings_xml()
+        with zipfile.ZipFile(self.out) as z:
+            model = z.read(reload3mf.ROOT_MODEL).decode()
+        changes = [(reload3mf.MODEL_SETTINGS, "converted from inches", text.replace(
+                        '<metadata key="source_object_id"',
+                        '<metadata key="source_in_inches" value="1"/><metadata key="source_object_id"')),
+                   (reload3mf.MODEL_SETTINGS, "not an STL", text.replace("a.stl", "a.step")),
+                   (reload3mf.ROOT_MODEL, "scaled in Orca", re.sub(
+                       r'(<item [^>]*transform=")1 0 0 0 1 0 0 0 1', r'\g<1>2 0 0 0 2 0 0 0 2', model))]
+        for entry, problem, changed in changes:
+            built()
+            self.replace_entry(entry, changed)
+            self.assertIn(problem, self.reread().plates[0].parts[0].problem)
+        built()
+        with zipfile.ZipFile(self.out, "a") as z:
+            z.writestr(reload3mf.CUT_INFO, '<objects><object id="1"/></objects>')
+        self.assertIn("cut in Orca", self.reread().plates[0].parts[0].problem)
+
+    def test_objects_on_no_plate_are_named(self):
+        self.build(self.spec([build3mf.PlateSpec("p", 5, [build3mf.PartSpec("a.stl", self.stls["a"]),
+                                                          build3mf.PartSpec("b.stl", self.stls["b"])])]))
+        text = self.settings_xml()
+        at = text.rindex("<model_instance>")
+        self.replace_entry(reload3mf.MODEL_SETTINGS, text[:at] + text[text.index("</model_instance>", at) + 17:])
+        imported = self.reread()
+        self.assertEqual([p.name for p in imported.plates[0].parts], ["a.stl"])
+        self.assertIn("b.stl: stands on no plate", imported.dropped)
+
+    def test_a_network_path_from_a_3mf_is_not_opened(self):
+        evil = "\\\\server\\share\\a.stl"
+        self.assertTrue(reload3mf.foreign_network(evil, [self.dir]))
+        self.assertTrue(reload3mf.foreign_network("//server/share/a.stl", [self.dir]))
+        self.assertFalse(reload3mf.foreign_network("../stl/a.stl", [self.dir]))
+        self.build(self.spec([build3mf.PlateSpec("p", 5, [build3mf.PartSpec("a.stl", self.stls["a"])])]))
+        self.replace_entry(reload3mf.MODEL_SETTINGS, self.settings_xml().replace(self.stls["a"], evil))
+        asked = []
+        real = os.path.isfile
+        os.path.isfile = lambda p: (asked.append(p), real(p))[1]
+        try:
+            self.reread()
+        finally:
+            os.path.isfile = real
+        self.assertFalse([p for p in asked if p.startswith(("\\\\", "//"))])
+
     def test_reimport_keeps_the_tab_links(self):
         knob = self.write("knob", (5, 5, 5), (0, 0, 2.5), "somewhere/deep")
         self.names_only([build3mf.PlateSpec("p", 5, [build3mf.PartSpec("knob.stl", knob)])])
-        links = {("p", "knob.stl"): knob}
+        links = {(0, "knob.stl"): knob}
         plates, _ = build3mf.read_layout(self.out, reload3mf.SourceFinder([self.dir]),
                                          known=lambda plate, name: links.get((plate, name)))
         self.assertEqual(plates[0][1][0].stl, knob)
+        self.assertEqual(plates[0][1][0].note, "kept the tab's link")
 
     def test_a_unique_file_name_is_taken_and_a_repeated_one_never(self):
         # Orca kept just the name and the plate names no folder: the only knob.stl below the root is a sure link
