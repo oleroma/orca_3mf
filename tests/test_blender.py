@@ -88,6 +88,10 @@ def list_action(level, action):
     assert bpy.ops.orca_reload.list_action(level=level, action=action) == {'FINISHED'}
 
 
+def props_placed(part):
+    return sum(1 for c in part.instances if c.placed)
+
+
 class _NullLayout:
     """Takes any layout call (UIList rows drawn outside a window)."""
 
@@ -120,6 +124,7 @@ class OrcaTabTest(unittest.TestCase):
         settings.projects.clear()
         settings.stl_root = os.path.join(self.dir, "stl")
         settings.project_root = os.path.join(self.dir, "orca")
+        settings.builds_root = ""
         bpy.context.window_manager.orca_reload_log.clear()
 
     def add_project(self, name="GripV_parts", plates=1):
@@ -654,8 +659,9 @@ class OrcaTabTest(unittest.TestCase):
         self.assertEqual(bpy.ops.orca_reload.import_project(filepath=self.out()), {'FINISHED'})
         self.assertEqual(len(settings.projects), 1)  # the same project, imported again
         plate = settings.projects[0].plates[0]
-        self.assertEqual([p.path for p in plate.parts], ["box.stl"])  # its link kept; lid was not built
-        self.add_part(path="lid.stl")  # the imported plate's folder is GripV/parts
+        # Its link kept; lid was not built, but the tab keeps it (the imported plate's folder is GripV/parts)
+        self.assertEqual([(p.path, p.use) for p in plate.parts], [("box.stl", True), ("lid.stl", False)])
+        plate.parts[1].use = True
         self.build()
         self.assertEqual(sorted(os.path.basename(p) for p in self.source_files()), ["box.stl", "lid.stl"])
         # Taken off the tab: gone from the 3MF
@@ -1078,7 +1084,7 @@ class OrcaTabTest(unittest.TestCase):
         plate = project.plates[0]
         plate.part_index = 0
         bpy.ops.orca_reload.own_setup()
-        plate.parts[0].angle = 0.0
+        plate.parts[0].up = (0, 0, -1)
         self.build()
         plate.parts[0].own = False  # as if it followed the object while Orca had it turned
         self.assertEqual(bpy.ops.orca_reload.update_from_3mf(filepath=self.out()), {'FINISHED'})
@@ -1276,11 +1282,340 @@ class OrcaTabTest(unittest.TestCase):
         loaded.profiles = ""
         self.assertEqual(bpy.ops.orca_reload.load_json(filepath=saved), {'FINISHED'})
         self.assertEqual(json.loads(json.loads(settings.projects[0].profiles)[build3mf.SETTINGS]), cfg)
-        # Without that 3MF there is no base for them: Build takes the settings from Settings from
+        # Without that 3MF: the settings the project has here
         os.remove(source)
+        self.assertEqual(bpy.ops.orca_reload.load_json(filepath=saved), {'FINISHED'})
+        self.assertEqual(json.loads(json.loads(settings.projects[0].profiles)[build3mf.SETTINGS]), cfg)
+        # Nor that: there is no base for them, and Build takes the settings from Settings from
+        settings.projects[0].profiles = ""
         self.assertEqual(bpy.ops.orca_reload.load_json(filepath=saved), {'FINISHED'})
         self.assertEqual(settings.projects[0].profiles, "")
         self.assertEqual(settings.projects[0].template, self.template)
+
+    def edit_3mf(self, entry, change, path=None):
+        path = path or self.out()
+        with zipfile.ZipFile(path) as z:
+            entries = {n: z.read(n) for n in z.namelist()}
+        text = entries[entry].decode()
+        entries[entry] = change(text).encode()
+        self.assertNotEqual(text, entries[entry].decode())
+        with zipfile.ZipFile(path, "w") as z:
+            for n, data in entries.items():
+                z.writestr(n, data)
+
+    def log(self):
+        return bpy.data.texts["Orca build report"].as_string()
+
+    def test_update_from_3mf_keeps_what_is_not_ticked(self):
+        project = self.add_project(plates=3)
+        for name in ("lid", "mod"):
+            fixtures.write_stl(os.path.join(self.dir, "stl", "GripV", "parts", name + ".stl"),
+                               fixtures.box((4, 4, 4), center=(30, -40, 5)))
+        project.plate_index = 0
+        self.add_part("parts/lid.stl", use=False, angle=0.5)
+        part = self.add_part()
+        for use in (True, False):
+            modifier = part.modifiers.add()
+            modifier.path, modifier.use = "parts/%s.stl" % ("mod" if use else "lid"), use
+        spare = self.add_part(use=False)
+        spare.name = "spare"
+        project.plate_index = 1
+        self.add_part("parts/lid.stl")
+        project.plates[1].use, project.plates[1].gap = False, 9
+        project.plate_index = 2
+        self.add_part(copies=2)
+        self.build()
+        for _ in range(2):  # the second time nothing changes any more
+            self.assertEqual(bpy.ops.orca_reload.update_from_3mf(filepath=self.out()), {'FINISHED'})
+            self.assertEqual([(p.name, p.use) for p in project.plates],
+                             [("Plate 1", True), ("Plate 2", False), ("Plate 3", True)])
+            first = project.plates[0]
+            self.assertEqual([(p.name, p.use) for p in first.parts],
+                             [("lid.stl", False), ("box.stl", True), ("spare", False)])
+            self.assertAlmostEqual(first.parts[0].angle, 0.5, places=5)
+            self.assertEqual([m.use for m in first.parts[1].modifiers], [True, False])
+            self.assertEqual((project.plates[1].gap, len(project.plates[1].parts)), (9, 1))
+            from bl_ext.orca_test.orca_3mf import operators
+            for plate in project.plates:
+                self.assertEqual(operators.missing_parts(bpy.context.scene, project, plate), [])
+        self.assertIn("kept plate Plate 2, which is not ticked", self.log())
+
+    def test_a_plate_renamed_in_orca_keeps_its_parts_setup(self):
+        project = self.add_project()
+        seam = curve_object("SeamTop", [(26, -40, 10), (34, -40, 10)])
+        self.add_part(seam=seam)
+        project.plates[0].gap = 9
+        self.build()
+        self.edit_3mf("Metadata/model_settings.config", lambda t: re.sub(r'(source_file" value=")[^"]*/', r"\1", t)
+                      .replace('"plater_name" value="Plate 1"', '"plater_name" value="Caps"'))
+        fixtures.write_stl(os.path.join(self.dir, "stl", "other", "box.stl"), fixtures.box((4, 4, 4)))
+        self.assertEqual(bpy.ops.orca_reload.update_from_3mf(filepath=self.out()), {'FINISHED'})
+        plate = project.plates[0]
+        self.assertEqual((plate.name, plate.gap, plate.parts[0].seam), ("Caps", 9, seam))
+        self.assertIn("the tab's plate Plate 1, renamed", self.log())
+
+    def test_a_part_turned_in_orca_leaves_other_projects_alone(self):
+        from bl_ext.orca_test.orca_3mf import props
+        for name in ("GripV_parts", "other"):
+            self.add_project(name)
+            props.link_part(self.add_part(), self.part, fresh=True)
+        settings = bpy.context.scene.orca_reload
+        self.part.orca_reload_setup.angle = math.radians(20)
+        settings.project_index = 0
+        self.build()
+
+        def turn(m):  # 30 degrees around the vertical, on top
+            v = [float(x) for x in m.group(2).split()]
+            c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
+            for k in (0, 3, 6):
+                v[k], v[k + 1] = c * v[k] - s * v[k + 1], s * v[k] + c * v[k + 1]
+            return m.group(1) + " ".join(map(repr, v)) + '"'
+        self.edit_3mf("3D/3dmodel.model", lambda t: re.sub(r'(<item [^>]*transform=")([^"]*)"', turn, t))
+        with zipfile.ZipFile(self.out()) as z:
+            wanted = [float(v) for v in re.search(r'<item [^>]*transform="([^"]*)"', z.read(
+                "3D/3dmodel.model").decode()).group(1).split()]
+        self.assertEqual(bpy.ops.orca_reload.update_from_3mf(filepath=self.out()), {'FINISHED'})
+        part = settings.projects[0].plates[0].parts[0]
+        self.assertAlmostEqual(math.degrees(self.part.orca_reload_setup.angle), 20, places=3)
+        self.assertAlmostEqual(math.degrees(part.instances[0].turn), 30, places=3)
+        self.assertFalse(part.own)
+        self.build()  # and it stands as Orca had it
+        with zipfile.ZipFile(self.out()) as z:
+            got = [float(v) for v in re.search(r'<item [^>]*transform="([^"]*)"', z.read(
+                "3D/3dmodel.model").decode()).group(1).split()]
+        for a, b in zip(got, wanted):
+            self.assertAlmostEqual(a, b, places=3)
+        # Turned over instead: the object's setup takes it, and the log says that others follow
+        self.edit_3mf("3D/3dmodel.model", lambda t: re.sub(
+            r'(<item [^>]*transform=")(\S+ ){9}', r"\g<1>1 0 0 0 -1 0 0 0 -1 ", t))
+        self.assertEqual(bpy.ops.orca_reload.update_from_3mf(filepath=self.out()), {'FINISHED'})
+        self.assertEqual(tuple(round(v, 4) for v in self.part.orca_reload_setup.up), (0, 0, -1))
+        self.assertIn("also for 1 part of other projects", self.log())
+
+    def test_a_part_that_differs_only_by_the_first_extruder_follows_its_object(self):
+        from bl_ext.orca_test.orca_3mf import props
+        self.add_project()
+        self.assertFalse(props.link_part(self.add_part(), self.part, fresh=True))
+        part = self.add_part(orca_object='[["extruder","1"]]')
+        self.assertFalse(props.link_part(part, self.part))
+        self.assertFalse(part.own)
+        part = self.add_part(orca_object='[["extruder","2"]]')
+        self.assertTrue(props.link_part(part, self.part))
+
+    def test_scaled_in_orca_comes_in_unticked(self):
+        project = self.add_project()
+        self.add_part()
+        self.build()
+        self.edit_3mf("3D/3dmodel.model", lambda t: re.sub(
+            r'(<item [^>]*transform=")1 0 0 0 1 0 0 0 1', r"\g<1>2 0 0 0 2 0 0 0 2", t))
+        self.assertEqual(bpy.ops.orca_reload.update_from_3mf(filepath=self.out()), {'FINISHED'})
+        part = project.plates[0].parts[0]
+        self.assertEqual((part.use, part.mark), (False, 'WARNING'))
+        self.assertIn("scaled in Orca", self.log())
+
+    def test_numbered_builds_point_at_the_stls(self):
+        project = self.add_project()
+        project.overwrite = False
+        self.add_part()
+        self.build()
+        folder = os.path.join(self.dir, "orca", "3mf_builds", "GripV")
+        with zipfile.ZipFile(os.path.join(folder, "GripV_parts.3mf")) as z:
+            source = re.search(r'source_file" value="([^"]*)"',
+                               z.read("Metadata/model_settings.config").decode()).group(1)
+        self.assertFalse(os.path.isabs(source))
+        self.assertEqual(os.path.normpath(os.path.join(folder, source)), self.stl)
+
+    def test_a_pasted_or_new_project_never_shares_a_3mf(self):
+        settings = bpy.context.scene.orca_reload
+        self.add_project()
+        list_action('PROJECT', 'COPY')
+        list_action('PROJECT', 'PASTE')
+        list_action('PROJECT', 'PASTE')
+        self.assertEqual([p.name for p in settings.projects],
+                         ["GripV_parts", "GripV_parts_copy", "GripV_parts_copy2"])
+        settings.projects.clear()
+        for _ in range(3):
+            list_action('PROJECT', 'ADD')
+        settings.project_index = 0
+        list_action('PROJECT', 'REMOVE')
+        list_action('PROJECT', 'ADD')
+        self.assertEqual(len({p.name for p in settings.projects}), 3)
+
+    def test_editing_the_tab_during_a_build_never_mixes_up_spots(self):
+        from bl_ext.orca_test.orca_3mf import operators
+        project = self.add_project()
+        self.add_part()
+        self.add_part(copies=3).name = "three"
+        self.add_part(copies=2).name = "changed"
+        steps = operators._build_steps(types.SimpleNamespace(report=lambda *a: None), bpy.context, [project])
+        next(steps)
+        parts = project.plates[0].parts
+        parts.remove(0)
+        parts[1].copies = 5
+        new = parts.add()
+        new.name, new.path = "new", "parts/box.stl"
+        for _ in steps:
+            pass
+        self.assertEqual([(p.name, p.copies, props_placed(p)) for p in parts],
+                         [("three", 3, 3), ("changed", 5, 0), ("new", 1, 0)])
+
+    def test_opening_a_file_ends_the_build(self):
+        from bl_ext.orca_test.orca_3mf import operators, props
+        project = self.add_project()
+        self.add_part()
+        op = types.SimpleNamespace(report=lambda *a: self.fail("nothing to report"))
+        op._steps = operators._build_steps(op, bpy.context, [project])
+        next(op._steps)
+        props.set_building(0)
+        operators.ORCA_OT_build.cancel(op, bpy.context)
+        self.assertEqual(props.building(), props.BUILD_IDLE)
+        props.set_building(0)
+        bpy.ops.wm.read_homefile(use_empty=True)
+        self.assertEqual(props.building(), props.BUILD_IDLE)
+
+    def test_guides_in_hidden_collections_are_read_with_their_modifiers(self):
+        from bl_ext.orca_test.orca_3mf import blender_seams, blender_supports
+        scene = bpy.context.scene
+        view_layer = bpy.context.view_layer
+        shelf = bpy.data.collections.new("guides")
+        scene.collection.children.link(shelf)
+        self.addCleanup(lambda: bpy.data.collections.remove(shelf))
+        guide = mesh_object("guide", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], faces=[(0, 1, 2)])
+        scene.collection.objects.unlink(guide)
+        shelf.objects.link(guide)
+        guide.data.edges[0].use_seam = True
+        guide.modifiers.new("a", 'ARRAY').count = 3
+        layer = view_layer.layer_collection.children["guides"]
+        collections = len(bpy.data.collections)
+
+        def states():
+            yield "shown"
+            layer.exclude = True
+            yield "excluded"
+            layer.exclude = False
+            shelf.hide_viewport = True
+            yield "collection disabled"
+            shelf.hide_viewport = False
+            guide.hide_viewport = True
+            yield "disabled"
+            guide.hide_viewport = False
+            view_layer.update()
+            guide.hide_set(True)
+            yield "eye"
+        for state in states():
+            with self.subTest(state):
+                before = (layer.exclude, shelf.hide_viewport, guide.hide_viewport)
+                self.assertEqual(len(blender_seams.mesh_segments(guide, bpy.context)[0]), 3)
+                faces, problem = blender_supports.support_faces(guide, bpy.context, helper=True)
+                self.assertEqual((len(faces.states), problem), (3, None))
+                self.assertEqual((layer.exclude, shelf.hide_viewport, guide.hide_viewport), before)
+                self.assertEqual(len(bpy.data.collections), collections)
+        self.assertTrue(guide.hide_get())
+
+    def settings_text(self, **changes):
+        import json
+        from bl_ext.orca_test.orca_3mf import build3mf
+        cfg = {"print_settings_id": "mine", "printer_settings_id": "A1", "filament_settings_id": ["PLA"],
+               "inherits_group": ["std", "", ""], "different_settings_to_system": ["", "", ""],
+               "wall_loops": "2", "layer_height": "0.2", "z_hop": ["1"], "nozzle_temperature": ["220"]}
+        cfg.update(changes)
+        return json.dumps({build3mf.SETTINGS: json.dumps(cfg)})
+
+    def loaded_settings(self, project):
+        import json
+        from bl_ext.orca_test.orca_3mf import build3mf
+        return json.loads(json.loads(project.profiles)[build3mf.SETTINGS])
+
+    def test_scenes_in_one_folder_never_change_each_others_base_presets(self):
+        from bl_ext.orca_test.orca_3mf import props
+        scene = bpy.context.scene
+        other = bpy.data.scenes.new("Other")
+        self.addCleanup(lambda: bpy.data.scenes.remove(other))
+        third = bpy.data.scenes.new("Third")
+        self.addCleanup(lambda: bpy.data.scenes.remove(third))
+        blend = os.path.join(self.dir, "x.blend")
+        texts = {scene: self.settings_text(), other: self.settings_text(wall_loops="4", layer_height="0.12"),
+                 third: self.settings_text(wall_loops="9", different_settings_to_system=["wall_loops", "", ""])}
+        for s, text in texts.items():
+            s.orca_reload.save_printer = s.orca_reload.save_filament = True
+            project = s.orca_reload.projects.add()
+            project.name, project.profiles = "p", text
+        for _ in range(2):
+            written = [props.write_saved_json(s, blend) for s in texts]
+        self.assertEqual(written, [[], [], []])  # saved again: nothing moves
+        self.assertEqual(sorted(os.listdir(os.path.join(self.dir, "print_profiles", "process"))),
+                         ["std.json", "std_2.json"])
+        for s, text in texts.items():
+            project = s.orca_reload.projects[0]
+            wanted = self.loaded_settings(project)
+            project.profiles = ""
+            props.load_saved_json(s, props.saved_json_path(s, blend))
+            self.assertEqual(self.loaded_settings(s.orca_reload.projects[0]), wanted)
+
+    def test_load_from_json_after_a_preset_and_after_the_3mf_is_gone(self):
+        import json
+        from bl_ext.orca_test.orca_3mf import build3mf, props
+        source = os.path.join(self.dir, "source.3mf")
+        with zipfile.ZipFile(source, "w") as z:
+            z.writestr(build3mf.SETTINGS, json.loads(self.settings_text())[build3mf.SETTINGS])
+        project = self.add_project()
+        self.assertEqual(bpy.ops.orca_reload.load_profiles(filepath=source), {'FINISHED'})
+        for name, preset in (("walls", {"print_settings_id": "walls", "inherits": "std", "wall_loops": "5"}),
+                             ("hot", {"filament_settings_id": ["hot"], "nozzle_temperature": ["240"]})):
+            path = os.path.join(self.dir, name + ".json")
+            with open(path, "w") as f:
+                json.dump(dict(preset, name=name), f)
+            self.assertEqual(bpy.ops.orca_reload.apply_preset(filepath=path), {'FINISHED'})
+        self.assertTrue(props.saved_from(project).endswith("source.3mf + walls.json + hot.json"))
+        wanted = self.loaded_settings(project)
+        scene = bpy.context.scene
+        saved = props.saved_json_path(scene, os.path.join(self.dir, "x.blend"))
+        props.write_saved_json(scene, os.path.join(self.dir, "x.blend"))
+        with open(os.path.join(self.dir, "print_profiles", "process", "std.json")) as f:
+            self.assertNotIn("wall_loops", json.load(f))  # the preset's value is not the base's
+        scene.orca_reload.projects.clear()
+        props.load_saved_json(scene, saved)
+        self.assertEqual(self.loaded_settings(scene.orca_reload.projects[0]), wanted)
+        # A JSON from before kept the presets in the same text
+        with open(saved) as f:
+            old = f.read()
+        with open(saved, "w") as f:
+            f.write(old.replace('source.3mf"', 'source.3mf + walls.json"'))
+        scene.orca_reload.projects.clear()
+        props.load_saved_json(scene, saved)
+        self.assertEqual(self.loaded_settings(scene.orca_reload.projects[0]), wanted)
+        os.remove(source)
+        lines = props.load_saved_json(scene, saved)
+        self.assertEqual(self.loaded_settings(scene.orca_reload.projects[0]), wanted)
+        self.assertIn("is gone", "\n".join(lines))
+
+    def test_load_from_json_keeps_same_named_projects_apart_and_asks_before_replacing(self):
+        from bl_ext.orca_test.orca_3mf import props
+        scene = bpy.context.scene
+        settings = scene.orca_reload
+        for folder in ("GripV", "GripX"):
+            project = self.add_project("parts")
+            project.folder = folder
+            self.add_part()
+        settings.project_index = 0
+        blend = os.path.join(self.dir, "x.blend")
+        props.write_saved_json(scene, blend)
+        saved = props.saved_json_path(scene, blend)
+        root = settings.project_root
+        self.build()  # GripV/parts.3mf is there now
+        self.assertEqual(props.load_saved_json(scene, saved), ["Replaced parts", "Replaced parts"])
+        self.assertTrue(settings.projects[0].overwrite)  # as it was in the tab
+        settings.projects.clear()
+        settings.project_root = "elsewhere"
+        lines = props.load_saved_json(scene, saved)
+        self.assertEqual([(p.folder, p.overwrite) for p in settings.projects], [("GripV", False), ("GripX", True)])
+        self.assertIn("3MF root is now %s (it was elsewhere)" % root, lines)
+        # Moved to another folder since: still that project
+        settings.projects.remove(1)
+        props.write_saved_json(scene, blend)
+        settings.projects[0].folder = "moved"
+        props.load_saved_json(scene, saved)
+        self.assertEqual([p.folder for p in settings.projects], ["GripV"])
 
     def test_panels_draw(self):
         """Draws every panel and list row into a stand-in layout that checks each property, operator and icon."""

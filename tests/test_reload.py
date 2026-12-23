@@ -380,6 +380,53 @@ class ReloadTest(ProjectCase):
         self.assertNotIn("proj_reloaded.3mf ->", out)
         self.assertEqual(out.count("proj.3mf"), 1)
 
+    def test_out_dir_keeps_projects_of_the_same_name_apart(self):
+        out = os.path.join(self.dir, "out")
+        stl = os.path.join(self.dir, "stl", "a.stl")
+        write_stl(stl, box((10, 10, 10)))
+        for folder in ("one", "two"):
+            os.makedirs(os.path.join(self.dir, "in", folder))
+            make_project(os.path.join(self.dir, "in", folder, "p.3mf"), [
+                {"name": "a.stl", "source": stl, "stl": box((10, 10, 10)), "plate": 1,
+                 "instances": ["1 0 0 0 1 0 0 0 1 50 50 5"]}])
+        write_stl(stl, box((10, 10, 11)))
+        code, _ = self.run_tool(os.path.join(self.dir, "in"), "--out-dir", out, "--suffix", "")
+        self.assertEqual(code, orca_reload.EXIT_OK)
+        self.assertEqual(len(os.listdir(out)), 2)
+
+    def test_a_damaged_project_does_not_stop_the_others(self):
+        proj, stl = self.project(box((10, 10, 10)))
+        write_stl(stl, box((10, 10, 11)))
+        bad = os.path.join(self.dir, "a_bad.3mf")
+        with zipfile.ZipFile(proj) as z, zipfile.ZipFile(bad, "w") as out:
+            for n in z.namelist():
+                out.writestr(n, z.read(n).replace(b'"plater_id" value="1"', b'"plater_id" value="x"'))
+        code, _ = self.run_tool(bad, proj)
+        self.assertEqual(code, orca_reload.EXIT_ERROR)
+        self.assertTrue(os.path.isfile(proj[:-4] + "_reloaded.3mf"))
+
+    def test_two_parts_sharing_a_mesh_keep_their_places(self):
+        proj, stl = self.project(box((10, 10, 10)), rows=rot_z(0))
+        with zipfile.ZipFile(proj) as z:
+            files = {n: z.read(n).decode("latin-1") for n in z.namelist()}
+        model, settings = files["3D/3dmodel.model"], files["Metadata/model_settings.config"]
+        part = re.search(r"    <part .*?</part>\n", settings, re.S).group(0)
+        comp = re.search(r"    <component .*?/>\n", model).group(0)
+        files["Metadata/model_settings.config"] = settings.replace(part, part * 2)
+        files["3D/3dmodel.model"] = model.replace(comp, comp + comp.replace('1 0 0 0"', '1 0 0 20"'))
+        with zipfile.ZipFile(proj, "w") as z:
+            for n, text in files.items():
+                z.writestr(n, text.encode("latin-1"))
+        project = orca_reload.Project(proj)
+        self.addCleanup(project.close)
+        self.assertEqual([orca_reload.parse_transform(p.transform)[1][2] for p in project.parts()], [0.0, 20.0])
+        write_stl(stl, box((10, 10, 12)))
+        before = float(project.items[0][1].split()[11])
+        orca_reload.reload_project(project, orca_reload.SourceFinder([]))
+        self.assertAlmostEqual(float(project.items[0][1].split()[11]), before + 1)  # the lower part sets the height
+        offsets = re.findall(r'source_offset_z" value="([^"]*)"', project.edited["Metadata/model_settings.config"])
+        self.assertEqual(len(set(offsets)), 1)
+
     def test_stl_reader_merges_vertices_and_drops_degenerate_triangles(self):
         verts, tris = box((2, 2, 2))
         write_stl(self.path("m.stl"), (verts, tris + [(0, 0, 1)]))
