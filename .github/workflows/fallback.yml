@@ -41,3 +41,4 @@ jobs:
           python -I tests/test_blender.py
           python -I tests/test_reload.py
           python -I tests/test_paths.py
+          python -I tests/test_plate_names.py

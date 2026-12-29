@@ -110,6 +110,8 @@ To take changes made in Orca back (moved copies, new settings), use **Update fro
 
 With **Plate names are folders** on, a plate's name *is* its folder: the plate's own STL folder field goes away, its parts' paths start at that folder (`dpad.stl`, `../button.stl`), and renaming the plate points it at another folder (the name turns red when there is no such folder). Turning it on names each plate after the deepest folder its parts share, when they sit in one line of folders (parts lying in the project's STL folder itself give the plate that folder's own name, `parts` for `GripV/parts`); turning it off gives each plate that folder as its STL folder. Either way every part keeps its file. For a 3MF whose plates aren't named after folders yet: import it with the switch off, then turn it on in the project box.
 
+In Orca such a plate is named `/tight/cap_loose`: its folder with a `/` in front, as the tab shows it. When two or more ticked plates of a project use the same folder, Build adds a label that tells them apart, shown in grey in the tab: `/case_standard (bottom)`, `/case_standard (top_grid)`. It comes from the STL names of the plate's ticked parts, by the same rule for every project: the words of the folder's name are cut, then every piece of two or more words that is also in the project's name, then the start and end all plates of that folder have in common; a word left twice is kept once. A plate with several STLs uses the words they all have. Plates that still can't be told apart are numbered: `/battery_cover (1)`, `/battery_cover (2)`. Import and Update from 3MF read `/case_standard (top)` as the folder `case_standard`; a label changed in Orca is written anew by the next Build.
+
 A part that Orca changed in a way its STL does not show (cut, scaled, converted from inches or metres), or that comes from a STEP or OBJ file, comes in unticked with the reason. The log names objects that stand on no plate. A path to a network share your STLs and the 3MF are not on is never opened, and the log names any script the settings make Orca run.
 
 Anything else comes in red with the reason. **Relink missing parts** (under the parts list) fixes the whole plate at once: pick a folder, each missing part is looked for in that folder only; with Plate names are folders ticked also in the folders above it, and the plate is named after the folder so the next import finds its parts by itself. Each part also has its own folder button. Import's **STL folder** field sets the project's STL folder where looking up stops; empty, it is the folder all found parts share.
@@ -161,6 +163,7 @@ python -I tests/test_supports.py
 blender -b -P tests/test_blender.py
 python -I tests/test_reload.py
 python -I tests/test_paths.py
+python -I tests/test_plate_names.py
 ```
 
 `test_blender.py` needs a Python with the `bpy` module (Blender 5.2 or newer), `test_supports.py` one with numpy (Blender's own has it); the others need only Python. None of them open Grip.blend.
