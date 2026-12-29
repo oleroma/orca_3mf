@@ -709,6 +709,55 @@ class OrcaTabTest(unittest.TestCase):
         self.assertEqual((plate.name, plate.stl_folder), ("loose/cap_loose", "loose/cap_loose"))
         self.assertEqual(files(), ["loose/button.stl", "loose/cap_loose/dpad.stl"])
 
+    def test_built_plates_are_named_by_folder_and_label(self):
+        from bl_ext.orca_test.orca_3mf import build3mf, props, ui
+        scene = bpy.context.scene
+        folder = os.path.join(self.dir, "stl", "GripV", "case")
+        stls = ["case_bottom.stl", "case_top.stl", "case_top_grid.stl"]
+        for i, name in enumerate(stls):
+            fixtures.write_stl(os.path.join(folder, name), fixtures.box((5 + i, 5, 2)))
+        project = self.add_project(plates=5)
+        for i, name in enumerate(stls + ["case_top.stl"]):
+            project.plate_index = i
+            self.add_part("case/" + name)
+        project.plate_index = 4
+        self.add_part()  # parts/box.stl, alone in its folder
+        project.plates[3].use = False  # not built: it does not count
+        project.plate_paths = True
+        plates = project.plates
+        self.assertEqual([p.name for p in plates], ["case"] * 4 + ["parts"])
+        self.assertEqual({p.folder_name for p in plates}, {"/case", "/parts"})
+        labels = props.plate_labels(project)
+        self.assertEqual([labels.get(p.as_pointer()) for p in plates], ["bottom", "top", "top_grid", None, None])
+        for i, plate in enumerate(plates):
+            ui.ORCA_UL_plates.draw_item(None, bpy.context, _NullLayout(), project, plate, 0, None, "", i)
+        self.build()
+        names = [name for name, _ in build3mf.plate_files(self.out())]
+        self.assertEqual(names, ["/case (bottom)", "/case (top)", "/case (top_grid)", "/parts"])
+        # Back into the tab: the folders again, every part with its file, and the next Build writes the same names
+        before = [[props.part_path(scene, project, p, part) for part in p.parts] for p in plates]
+        bpy.ops.orca_reload.update_from_3mf(filepath=self.out())
+        project = scene.orca_reload.projects[0]
+        plates = project.plates
+        self.assertEqual([(p.name, p.use) for p in plates],
+                         [("case", True)] * 3 + [("case", False), ("parts", True)])
+        self.assertEqual([[props.part_path(scene, project, p, part) for part in p.parts] for p in plates], before)
+        self.build()
+        self.assertEqual([name for name, _ in build3mf.plate_files(self.out())], names)
+        # As a new project
+        scene.orca_reload.projects.clear()
+        bpy.ops.orca_reload.import_project(filepath=self.out(), plate_paths=True, stl_folder="GripV")
+        self.assertEqual([p.name for p in scene.orca_reload.projects[0].plates], ["case"] * 3 + ["parts"])
+        # The / typed or not is the same folder; without the switch names are written as they are
+        plate = scene.orca_reload.projects[0].plates[0]
+        plate.folder_name = "/parts"
+        self.assertEqual(plate.name, "parts")
+        plate.folder_name = "case"
+        self.assertEqual((plate.name, plate.folder_name), ("case", "/case"))
+        self.assertNotIn("folder_name", props.to_dict(plate))
+        scene.orca_reload.projects[0].plate_paths = False
+        self.assertEqual(props.plate_labels(scene.orca_reload.projects[0]), {})
+
     def test_a_plate_of_the_stl_folder_itself_is_named_after_it(self):
         from bl_ext.orca_test.orca_3mf import props
         scene = bpy.context.scene
