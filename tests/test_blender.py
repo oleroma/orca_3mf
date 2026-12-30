@@ -905,6 +905,20 @@ class OrcaTabTest(unittest.TestCase):
         self.assertEqual(bpy.ops.orca_reload.build('INVOKE_DEFAULT', index=0), {'FINISHED'})
         self.assertEqual(props.building(), props.BUILD_IDLE)
 
+    def test_allow_out_of_plate(self):
+        project = self.add_project()
+        self.add_part()
+        fixtures.write_stl(self.stl, fixtures.box((300, 10, 10)))
+        self.assertTrue(project.allow_out)
+        project.allow_out = False
+        self.build()
+        self.assertFalse(os.path.exists(self.out()))
+        project.allow_out = True
+        for _ in range(2):  # the second time from its saved spot
+            self.assertIn("parts out of plate! box.stl", self.build())
+        project.allow_out = False  # a saved spot off the plate stops it too
+        self.assertIn("stands off the plate", self.build())
+
     def test_stl_root_falls_back_to_combi_export(self):
         from bl_ext.orca_test.orca_3mf import props
         scene = bpy.context.scene
