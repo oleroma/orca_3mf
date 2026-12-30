@@ -110,6 +110,55 @@ class NestTest(unittest.TestCase):
         self.assertEqual(sorted(left_out), [1, 2])
         self.assertIsNotNone(positions[0])
 
+    def edge(self, positions, sizes, bed):
+        return min(min(x, y, bed[0] - x - w, bed[1] - y - d) for (x, y), (w, d) in zip(positions, sizes))
+
+    def apart(self, rects, gap):
+        for i, a in enumerate(rects):
+            for b in rects[i + 1:]:
+                self.assertGreaterEqual(max(b[0] - a[0] - a[2], a[0] - b[0] - b[2], b[1] - a[1] - a[3],
+                                            a[1] - b[1] - b[3]), gap - 1e-6, (a, b))
+
+    def test_edge_space_shrinks_only_when_needed(self):
+        roomy = [(40, 20), (30, 30), (5, 10)] * 3
+        self.assertEqual(layout.nest_softly(roomy, (256, 256), 5), layout.nest(roomy, (256, 256), 5))
+        # GripX's case bottom on a 180 mm plate: centred, 2.2 mm on each side
+        for allow_out in (True, False):
+            positions, left_out = layout.nest_softly([(175.6, 99.4)], (180, 180), 5, allow_out=allow_out)
+            self.assertEqual(left_out, [])
+            self.assertTrue(close(positions[0], (2.2, 40.3)), positions)
+        # Two parts that leave 1 mm: the gap between them stays
+        sizes = [(86.5, 100), (86.5, 100)]
+        positions, left_out = layout.nest_softly(sizes, (180, 180), 5, allow_out=False)
+        self.assertEqual(left_out, [])
+        self.assertAlmostEqual(self.edge(positions, sizes, (180, 180)), 1.0)
+        self.apart([p + s for p, s in zip(positions, sizes)], 5)
+        # Around a part that keeps its place
+        kept = (0, 0, 100, 180)
+        positions, left_out = layout.nest_softly([(73, 50)], (180, 180), 5, [kept], allow_out=False)
+        self.assertEqual(left_out, [])
+        self.assertAlmostEqual(self.edge(positions, [(73, 50)], (180, 180)), 2.0, delta=0.02)
+        self.apart([kept, positions[0] + (73, 50)], 5)
+
+    def test_what_does_not_fit_goes_over_the_edge(self):
+        self.assertEqual(layout.nest_softly([(200, 50)], (180, 180), 5, allow_out=False)[1], [0])
+        positions, left_out = layout.nest_softly([(200, 50)], (180, 180), 5)
+        self.assertEqual(left_out, [])
+        self.assertTrue(close(positions[0], (-10, 65)), positions)
+        # Too many parts: the block hangs over evenly, the gap stays
+        sizes = [(50, 50)] * 16
+        positions, left_out = layout.nest_softly(sizes, (180, 180), 5)
+        self.assertEqual(left_out, [])
+        self.assertAlmostEqual(self.edge(positions, sizes, (180, 180)), -17.5)
+        self.apart([p + s for p, s in zip(positions, sizes)], 5)
+        # Around a part that keeps its place, only what finds no room goes over the edge
+        kept, sizes = (0, 0, 180, 120), [(40, 50), (170, 50)]
+        positions, left_out = layout.nest_softly(sizes, (180, 180), 5, [kept])
+        self.assertEqual(left_out, [])
+        self.assertGreaterEqual(self.edge(positions[1:], sizes[1:], (180, 180)), 0)
+        self.assertLess(self.edge(positions[:1], sizes[:1], (180, 180)), 0)
+        self.apart([kept] + [p + s for p, s in zip(positions, sizes)], 5)
+
     def test_plate_grid_like_orca(self):
         self.assertEqual([layout.plate_columns(n) for n in (1, 2, 4, 5, 9, 10, 36)], [1, 2, 2, 3, 3, 4, 6])
         self.assertEqual(layout.plate_origin(0, 4, (256, 256)), (0, 0))
@@ -377,8 +426,10 @@ class BuildTest(unittest.TestCase):
 
     def test_a_placed_copy_off_the_plate_stops_the_build_and_an_overlap_is_a_warning(self):
         def spec(*spots):
-            return self.spec([build3mf.PlateSpec("p", 5, [
+            made = self.spec([build3mf.PlateSpec("p", 5, [
                 build3mf.PartSpec("a.stl", self.stls["a"], spots=list(spots))])])
+            made.allow_out = False
+            return made
         base = build3mf.Base(template=self.template)
         width = base.bed((256, 256))[2]
         _, problems, _ = build3mf.plan(spec((width - 5, 50, 0.0)), base)
@@ -591,7 +642,9 @@ class BuildTest(unittest.TestCase):
         big = self.write("big", (300, 20, 10), (0, 0, 5))
         plates = [build3mf.PlateSpec("p", 5, [build3mf.PartSpec("big.stl", big),
                                               build3mf.PartSpec("gone.stl", os.path.join(self.dir, "gone.stl"))])]
-        lines, written = build3mf.build(self.spec(plates))
+        spec = self.spec(plates)
+        spec.allow_out = False
+        lines, written = build3mf.build(spec)
         self.assertFalse(written)
         text = "\n".join(lines)
         self.assertIn("big.stl: does not fit on the plate", text)
@@ -599,6 +652,24 @@ class BuildTest(unittest.TestCase):
         # Stood up it fits
         plates[0].parts = [build3mf.PartSpec("big.stl", big, up=(1, 0, 0))]
         self.build(self.spec(plates))
+
+    def test_parts_out_of_the_plate_are_built_with_a_warning(self):
+        big = self.write("big", (300, 20, 10), (0, 0, 5))
+        part = build3mf.PartSpec("big.stl", big)
+        spec = self.spec([build3mf.PlateSpec("p", 5, [part, build3mf.PartSpec("c.stl", self.stls["c"])])])
+        lines = self.build(spec)
+        self.assertEqual([line for line in lines if "out of plate" in line],
+                         ["  warning: plate 1: parts out of plate! big.stl"])
+        x, _, _ = part.spots_out[0]
+        self.assertAlmostEqual(x, 128)
+        # Its spot is saved: the next build keeps it there and warns again
+        for p in spec.plates[0].parts:
+            p.spots = list(p.spots_out)
+        self.assertEqual(self.build(spec)[-1], "  warning: plate 1: parts out of plate! big.stl")
+        # Little room is named too
+        wide = self.write("wide", (253, 20, 10), (0, 0, 5))
+        lines = self.build(self.spec([build3mf.PlateSpec("p", 5, [build3mf.PartSpec("wide.stl", wide)])]))
+        self.assertIn("  warning: plate 1: little room, parts are 1.5 mm from the plate's edge", lines)
 
     def test_bed_size_and_offset_come_from_the_settings(self):
         make_template(self.template, area=["-90x-90", "90x-90", "90x90", "-90x90"])
