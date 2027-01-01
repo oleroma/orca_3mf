@@ -159,6 +159,7 @@ The second line does every `.3mf` under that folder. Options: `-o FILE`, `--out-
 ```
 python -I tests/test_build.py
 python -I tests/test_seams.py
+python -I tests/test_fast.py
 python -I tests/test_supports.py
 blender -b -P tests/test_blender.py
 python -I tests/test_reload.py
@@ -166,6 +167,6 @@ python -I tests/test_paths.py
 python -I tests/test_plate_names.py
 ```
 
-`test_blender.py` needs a Python with the `bpy` module (Blender 5.2 or newer), `test_supports.py` one with numpy (Blender's own has it); the others need only Python. None of them open Grip.blend.
+`test_blender.py` needs a Python with the `bpy` module (Blender 5.2 or newer), the others one with numpy (Blender's own has it); `test_paths.py` and `test_plate_names.py` need only Python. None of them open Grip.blend.
 
 The tests run on the dev PC; GitHub CI doesn't run them on push. When the PC is offline, the manual `fallback.yml` workflow runs all of them, `test_blender.py` with the `bpy` module.

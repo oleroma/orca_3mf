@@ -4,14 +4,15 @@ and painted with the seam drawn on it as a curve or marked edges, and with the s
 
 reload3mf.py reads and reloads projects (no bpy, also runs from the command line), layout.py places and
 nests the parts, build3mf.py writes the projects, seams.py turns seam lines into Orca's seam painting,
-supports.py marked faces into its support painting, paths.py makes the saved roots and folders absolute (these six
-without bpy). props.py holds what the .blend saves, blender_seams.py reads the seam lines, blender_supports.py the
-marked faces, operators.py and ui.py make the tab. See README.md.
+supports.py marked faces into its support painting, paths.py makes the saved roots and folders absolute, fast.py does
+the slow parts of reading and writing (these seven without bpy). props.py holds what the .blend saves,
+blender_seams.py reads the seam lines, blender_supports.py the marked faces, unmarked.py remembers which objects have
+none, operators.py and ui.py make the tab. See README.md.
 """
 import sys
 
-_MODULES = ("seams", "supports", "reload3mf", "layout", "orca_keys", "plate_names", "build3mf", "paths", "combi",
-            "props", "blender_seams", "blender_supports", "operators", "ui")
+_MODULES = ("fast", "seams", "supports", "reload3mf", "layout", "orca_keys", "plate_names", "build3mf", "paths",
+            "combi", "props", "blender_seams", "blender_supports", "unmarked", "operators", "ui")
 
 if "bpy" in locals():
     # Reload Scripts runs this file again but keeps the submodules: reload them too, dependencies first
@@ -22,7 +23,7 @@ if "bpy" in locals():
 
 import bpy
 
-from . import operators, props, ui
+from . import operators, props, ui, unmarked
 
 _CLASSES = props.classes + operators.classes + ui.classes
 
@@ -31,9 +32,11 @@ def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     props.register_properties()
+    unmarked.register()
 
 
 def unregister():
+    unmarked.unregister()
     props.unregister_properties()
     for cls in reversed(_CLASSES):
         try:

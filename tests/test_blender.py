@@ -1028,6 +1028,52 @@ class OrcaTabTest(unittest.TestCase):
                 self.build()
                 self.assertEqual(self.painted_triangles("paint_supports"), sorted(marks))
 
+    def test_an_object_without_marks_is_looked_at_once(self):
+        """Without a window, the next builds know that an object had no marks, until something changes."""
+        from bl_ext.orca_test.orca_3mf import blender_supports
+        tree = bpy.data.node_groups.new("names it", 'GeometryNodeTree')
+        self.addCleanup(bpy.data.node_groups.remove, tree)
+        tree.nodes.new('GeometryNodeStoreNamedAttribute').inputs["Name"].default_value = "orca_support"
+        for kind in ('INPUT', 'OUTPUT'):
+            tree.interface.new_socket("Geometry", in_out=kind, socket_type='NodeSocketGeometry')
+        tree.links.new(tree.nodes.new('NodeGroupInput').outputs[0], tree.nodes.new('NodeGroupOutput').inputs[0])
+        self.part.modifiers.new("Nodes", 'NODES').node_group = tree
+        self.add_project()
+        self.add_part(source=self.part)
+        looked, read = [], blender_supports.support_faces
+
+        def count(*args):
+            looked.append(args[0].name)
+            return read(*args)
+        blender_supports.support_faces = count
+        self.addCleanup(setattr, blender_supports, "support_faces", read)
+        for _ in range(3):
+            self.build()
+        self.assertEqual(looked, [self.part.name])
+        self.assertEqual(self.painted_triangles("paint_supports"), [])
+        self.part.data.attributes.new("orca_support", 'INT', 'FACE').data[0].value = 1
+        self.part.data.update()
+        self.build()
+        self.assertEqual(len(looked), 2)
+        self.assertTrue(self.painted_triangles("paint_supports"))
+
+    def test_an_object_shown_in_another_scene_is_read_there(self):
+        from bl_ext.orca_test.orca_3mf import blender_seams
+        other = bpy.data.scenes.new("other")
+        self.addCleanup(bpy.data.scenes.remove, other)
+        guide = curve_object("guide", [(0, 0, 0), (1, 0, 0)])
+        mesh = mesh_object("guide mesh", [(0, 0, 0), (1, 0, 0), (1, 1, 0)], edges=[(0, 1), (1, 2)], location=(0, 0, 5))
+        for obj in (guide, mesh):
+            bpy.context.scene.collection.objects.unlink(obj)
+        other.collection.objects.link(mesh)
+        for calculated in (False, True):
+            if calculated:
+                other.view_layers[0].update()
+            with self.subTest(calculated=calculated):
+                line, problem = blender_seams.seam_line(mesh, bpy.context)
+                self.assertIsNone(problem)
+                self.assertEqual(line.segments, [((0, 0, 5), (1, 0, 5)), ((1, 0, 5), (1, 1, 5))])
+
     def test_only_objects_that_can_have_marks_are_looked_at(self):
         """An object gets marks from its own mesh, or through a modifier, node group or collection; others do not."""
         from bl_ext.orca_test.orca_3mf import blender_supports

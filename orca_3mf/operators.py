@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 import bmesh
 import bpy
 
-from . import blender_seams, blender_supports, build3mf, combi, paths, plate_names, props, reload3mf, seams, supports
+from . import blender_seams, blender_supports, build3mf, combi, paths, plate_names, props, reload3mf, seams, supports, unmarked
 
 REPORT_TEXT = "Orca build report"
 
@@ -1398,7 +1398,8 @@ def project_spec(context, project, painted, combi_files=None):
             if setup.seam is not None:
                 who = setup.seam.as_pointer()
                 if who not in lines:
-                    lines[who] = blender_seams.seam_line(setup.seam, context)
+                    with unmarked.own_changes():
+                        lines[who] = blender_seams.seam_line(setup.seam, context)
                 line, problem = lines[who]
                 if problem:
                     problems.append("plate %d, %s: seam %s %s" % (plate_no + 1, part.label(), setup.seam.name,
@@ -1421,8 +1422,14 @@ def project_spec(context, project, painted, combi_files=None):
                 version = _version(scene, project, stl, part.source, combi_files) if part.source is not None else None
                 who = (marked.as_pointer(), helper, None if version is None else version.key)
                 if who not in marks:
-                    with combi.at_version(context, version, part.source):
+                    without = (marked.name_full, *who[1:])
+                    if unmarked.known(without):
+                        marks[who] = (None, None)
+                        continue
+                    with unmarked.own_changes(), combi.at_version(context, version, part.source):
                         faces, problem = blender_supports.support_faces(marked, context, helper)
+                    if faces is None and problem is None:
+                        unmarked.remember(without)
                     marks[who] = (supports.SupportPainter(faces, settings.snap_distance) if faces else None, problem)
                 painter, problem = marks[who]
                 if problem:
