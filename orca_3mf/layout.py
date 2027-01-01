@@ -2,10 +2,12 @@
 and where Orca puts each plate.
 
 Rotations are 3x3 row lists that turn a part's own coordinates (the STL's, Blender world space) into bed
-coordinates. Only the Python standard library is used, so this runs inside and outside Blender.
+coordinates. Needs numpy, which Blender brings along; Blender itself is not needed.
 """
 
 import math
+
+import numpy as np
 
 IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 EPS = 1e-9
@@ -76,21 +78,26 @@ def orientation_from_matrix(m):
 
 def footprint(verts, rotation):
     """(lo, hi) corners of the bounding box of flat x, y, z vertices after the rotation."""
-    (a, b, c), (d, e, f), (g, h, i) = rotation
-    v = verts
-    xs = [a * x + b * y + c * z for x, y, z in zip(v[0::3], v[1::3], v[2::3])]
-    ys = [d * x + e * y + f * z for x, y, z in zip(v[0::3], v[1::3], v[2::3])]
-    zs = [g * x + h * y + i * z for x, y, z in zip(v[0::3], v[1::3], v[2::3])]
-    return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
+    sides = [_along(verts, row) for row in rotation]
+    return tuple(float(s.min()) for s in sides), tuple(float(s.max()) for s in sides)
+
+
+def _along(verts, row):
+    """The coordinate of every vertex along one row of a rotation."""
+    x, y, z = np.asarray(verts, dtype=np.float64).reshape(-1, 3).T
+    return row[0] * x + row[1] * y + row[2] * z
 
 
 def outline(verts, rotation, shift):
     """Convex outline (counter-clockwise (x, y) corners) of flat x, y, z vertices after the rotation, moved by
     shift (x, y)."""
-    (a, b, c), (d, e, f), _ = rotation
-    v = verts
-    points = sorted({(round(a * x + b * y + c * z + shift[0], 2), round(d * x + e * y + f * z + shift[1], 2))
-                     for x, y, z in zip(v[0::3], v[1::3], v[2::3])})
+    xs, ys = (np.round(_along(verts, rotation[k]) + shift[k], 2) for k in range(2))
+    order = np.lexsort((ys, xs))
+    xs, ys = xs[order], ys[order]
+    # Only the lowest and the highest point of each x can be a corner
+    new = np.flatnonzero(xs[1:] != xs[:-1]) + 1
+    ends = np.unique(np.concatenate(([0], new - 1, new, [len(xs) - 1])))
+    points = list(dict.fromkeys(zip(xs[ends].tolist(), ys[ends].tolist())))
 
     def half(points):
         side = []

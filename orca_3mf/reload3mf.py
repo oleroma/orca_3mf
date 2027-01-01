@@ -12,7 +12,8 @@ paints seam lines from Blender onto the parts, see seams.py. From the command li
     python orca_3mf/reload3mf.py PROJECT.3mf [MORE.3mf | FOLDER ...] [options]
 
 Only the Python standard library is needed (Python 3.8+), so Blender's
-bundled Python works too. See README.md next to this file.
+bundled Python works too; with numpy it is much faster (fast.py). See README.md
+next to this file.
 """
 
 import argparse
@@ -26,6 +27,14 @@ import zipfile
 import xml.etree.ElementTree as ET
 import xml.parsers.expat
 from array import array
+
+try:
+    try:
+        from . import fast
+    except ImportError:  # run outside the add-on
+        import fast
+except ImportError:  # no numpy: the same results, slower
+    fast = None
 
 CORE_NS = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
 PROD_NS = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}"
@@ -72,6 +81,9 @@ class Mesh:
 
     def bbox(self):
         v = self.verts
+        if fast and v:
+            p = fast.points(v)
+            return tuple(p.min(axis=0).tolist()), tuple(p.max(axis=0).tolist())
         lo = (min(v[0::3]), min(v[1::3]), min(v[2::3]))
         hi = (max(v[0::3]), max(v[1::3]), max(v[2::3]))
         return lo, hi
@@ -88,6 +100,10 @@ class Mesh:
         """Copy moved by d, rounded to float32 like Orca stores it."""
         dx, dy, dz = d
         v = self.verts
+        if fast:
+            moved = array("f")
+            moved.frombytes((fast.points(v).astype("f8") + (dx, dy, dz)).astype("f4").tobytes())
+            return Mesh(moved, self.tris)
         moved = array("d", v)
         moved[0::3] = array("d", (x + dx for x in v[0::3]))
         moved[1::3] = array("d", (y + dy for y in v[1::3]))
@@ -151,7 +167,10 @@ def read_stl(path):
             binary = True
         elif len(data) > expected and not data[:5].lower() == b"solid":
             binary = True  # tolerate trailing bytes after the last facet
-    if binary:
+    if binary and fast and count:
+        verts, tris, dropped = fast.read_triangles(data, count)
+        mesh = Mesh(verts, tris)
+    elif binary:
         def corners():
             for i in range(count):
                 base = 96 + 50 * i
@@ -237,6 +256,17 @@ def parse_mesh(mesh_text):
                 extras[i] = attrs
     tris = array("I", map(int, values))
     return Mesh(verts, tris), extras
+
+
+def mesh_bytes(mesh, indent, extras=None):
+    """mesh_xml as UTF-8 bytes, which is how it goes into the 3MF."""
+    if not fast or mesh.verts.typecode != "f":
+        return mesh_xml(mesh, indent, extras).encode("utf-8")
+    i0 = indent.encode("utf-8")
+    i1, i2 = i0 + b" ", i0 + b"  "
+    return b"".join((b"<mesh>\n", i1, b"<vertices>\n", *fast.vertex_lines(mesh.verts, i2),
+                     i1, b"</vertices>\n", i1, b"<triangles>\n", *fast.triangle_lines(mesh.tris, i2, extras),
+                     i1, b"</triangles>\n", i0, b"</mesh>"))
 
 
 def mesh_xml(mesh, indent, extras=None):

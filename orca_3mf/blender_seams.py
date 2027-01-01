@@ -75,14 +75,26 @@ def curve_polylines(obj):
     return result
 
 
+def _shows(obj, view_layer):
+    return view_layer.objects.get(obj.name) == obj and obj.visible_get(view_layer=view_layer)
+
+
 @contextlib.contextmanager
-def made_visible(obj, view_layer):
-    """Temporarily shows an object that is hidden with the eye icon, disabled in viewports, or in an excluded,
-    disabled or no collection of the scene: Blender does not evaluate it (its modifiers) otherwise."""
-    in_layer = view_layer.objects.get(obj.name) == obj
-    if in_layer and obj.visible_get(view_layer=view_layer):
-        yield
+def made_visible(obj, context):
+    """The depsgraph to evaluate an object in. One that is hidden with the eye icon, disabled in viewports, or in an
+    excluded, disabled or no collection of the scene is shown temporarily: Blender does not evaluate it (its
+    modifiers) otherwise. Not when another scene shows it and is calculated already: showing it here makes Blender
+    calculate every scene again, which takes seconds."""
+    view_layer = context.view_layer
+    if _shows(obj, view_layer):
+        yield context.evaluated_depsgraph_get()
         return
+    for other in (layer for scene in bpy.data.scenes for layer in scene.view_layers):
+        if other.depsgraph is not None and _shows(obj, other):
+            other.update()
+            yield other.depsgraph
+            return
+    in_layer = view_layer.objects.get(obj.name) == obj
     hidden = in_layer and obj.hide_get(view_layer=view_layer)
     disabled = obj.hide_viewport
     shelf = bpy.data.collections.new("orca_shown")
@@ -95,7 +107,7 @@ def made_visible(obj, view_layer):
         if hidden:
             obj.hide_set(False, view_layer=view_layer)
             view_layer.update()
-        yield
+        yield context.evaluated_depsgraph_get()
     finally:
         if hidden:
             obj.hide_set(True, view_layer=view_layer)
@@ -107,8 +119,7 @@ def made_visible(obj, view_layer):
 
 def mesh_segments(obj, context):
     """World-space segments of a seam mesh object, and a problem text or None."""
-    with made_visible(obj, context.view_layer):
-        depsgraph = context.evaluated_depsgraph_get()
+    with made_visible(obj, context) as depsgraph:
         ob = obj.evaluated_get(depsgraph)
         mesh = ob.to_mesh()
         try:

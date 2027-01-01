@@ -49,8 +49,8 @@ def support_faces(obj, context, helper=False):
         return None, None
     if obj.mode == 'EDIT':
         obj.update_from_editmode()
-    with made_visible(obj, context.view_layer):
-        ob = obj.evaluated_get(context.evaluated_depsgraph_get())
+    with made_visible(obj, context) as depsgraph:
+        ob = obj.evaluated_get(depsgraph)
         mesh = ob.to_mesh()
         try:
             attribute = mesh.attributes.get(FACE_ATTRIBUTE) if mesh is not None else None

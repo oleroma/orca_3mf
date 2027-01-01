@@ -9,7 +9,7 @@ and blockers) are STLs of their own, kept with their part (ModifierSpec) and pla
 its settings from a template project: Orca opens a project without settings as bare geometry, without its plates,
 so one is needed.
 
-Only the Python standard library is used, so it runs inside and outside Blender.
+Needs numpy, which Blender brings along; Blender itself is not needed.
 """
 
 import json
@@ -18,12 +18,15 @@ import os
 import re
 import tempfile
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from xml.sax.saxutils import escape, quoteattr
 
 try:
-    from . import layout, orca_keys, plate_names, reload3mf
+    from . import fast, layout, orca_keys, plate_names, reload3mf
 except ImportError:  # run outside the add-on
+    import fast
     import layout
     import orca_keys
     import plate_names
@@ -618,7 +621,7 @@ def write(spec, base, objects, out_path):
     for key, value in base.metadata.items():
         root.append(' <metadata name=%s>%s</metadata>\n' % (quoteattr(key), escape(value)))
     root.append(" <resources>\n")
-    sub_paths = []
+    sub_paths, models = [], []
     next_id = 1
     for n, obj in enumerate(objects, 1):
         obj.sub_id = next_id
@@ -633,12 +636,7 @@ def write(spec, base, objects, out_path):
         sub_paths.append(main_path)
         volumes = [(obj.sub_id, obj.mesh, obj.extras, (0.0, 0.0, 0.0))] + \
             [(i, mesh, {}, offset) for i, (_m, mesh, offset) in zip(obj.modifier_ids, obj.modifiers)]
-        sub = [_model_head(), ' <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n']
-        for vid, mesh, extras, _offset in volumes:
-            sub += ['  <object id="%d" p:UUID="%08x-81cb-4c03-9d28-80fed5dfa1dc" type="model">\n' % (vid, vid),
-                    "   ", reload3mf.mesh_xml(mesh, "   ", extras), "\n  </object>\n"]
-        sub.append(" </resources>\n <build/>\n</model>\n")
-        files[main_path] = "".join(sub)
+        models.append((main_path, volumes))
         comps = "".join('    <component p:path="/%s" objectid="%d" p:UUID="%08x-b206-40ff-9872-83e8017abed1" '
                         'transform="1 0 0 0 1 0 0 0 1 %s"/>\n'
                         % (escape(main_path), vid, vid, _offset_text(offset))
@@ -690,17 +688,29 @@ def write(spec, base, objects, out_path):
     fd, tmp = tempfile.mkstemp(suffix=".3mf", dir=out_dir)
     os.close(fd)
     try:
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+        with fast.ZipWriter(tmp) as z:
             for name in ("[Content_Types].xml", "_rels/.rels"):
-                z.writestr(name, files.pop(name))
+                z.add(name, files.pop(name).encode("utf-8"))
+            for name, volumes in models:
+                z.add(name, _sub_model(volumes))
             for name, data in files.items():
-                z.writestr(name, data if isinstance(data, bytes) else data.encode("utf-8"))
+                z.add(name, data if isinstance(data, bytes) else data.encode("utf-8"))
         _check(tmp, objects)
         os.chmod(tmp, 0o644)
         os.replace(tmp, out_path)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
+
+
+def _sub_model(volumes):
+    """The model file (bytes) of one object: its volumes, [(id, mesh, painting, offset)]."""
+    sub = [(_model_head() + ' <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n').encode("utf-8")]
+    for vid, mesh, extras, _offset in volumes:
+        sub += [b'  <object id="%d" p:UUID="%08x-81cb-4c03-9d28-80fed5dfa1dc" type="model">\n   ' % (vid, vid),
+                reload3mf.mesh_bytes(mesh, "   ", extras), b"\n  </object>\n"]
+    sub.append(b" </resources>\n <build/>\n</model>\n")
+    return b"".join(sub)
 
 
 def _model_settings(spec, objects):
@@ -763,20 +773,41 @@ def _model_settings(spec, objects):
 
 
 def _check(path, objects):
-    """Re-reads the written file: the zip is sound, every XML file parses, meshes are complete."""
-    with zipfile.ZipFile(path) as z:
-        bad = z.testzip()
-        if bad:
-            raise ReloadError("written file is damaged at %s" % bad)
-        for name in z.namelist():
-            if name.endswith((".model", ".rels", ".xml")) or name == reload3mf.MODEL_SETTINGS:
-                ET.fromstring(z.read(name))
-        for n, obj in enumerate(objects, 1):
-            text = z.read(_file_name(obj.spec.name, n)).decode("utf-8")
+    """Re-reads the written file: the zip is sound, every XML file parses, meshes are complete. Parsing the lines of
+    the meshes, all written by the same code, took longer than making them: they are counted instead."""
+    models = {_file_name(obj.spec.name, n): obj for n, obj in enumerate(objects, 1)}
+
+    def check(name):
+        try:
+            data = z.read(name)  # also compares its checksum
+        except (zipfile.BadZipFile, zlib.error, EOFError):
+            raise ReloadError("written file is damaged at %s" % name)
+        if name in models:
+            obj = models[name]
             meshes = [obj.mesh] + [m for _s, m, _o in obj.modifiers]
-            if (text.count("<vertex ") != sum(m.vertex_count for m in meshes)
-                    or text.count("<triangle ") != sum(m.triangle_count for m in meshes)):
+            data, *counts = _without_lines(data)
+            if counts != [sum(m.vertex_count for m in meshes), sum(m.triangle_count for m in meshes)]:
                 raise ReloadError("written mesh of %s does not match" % obj.spec.name)
+        if name.endswith((".model", ".rels", ".xml")) or name == reload3mf.MODEL_SETTINGS:
+            ET.fromstring(data)
+    with zipfile.ZipFile(path) as z, ThreadPoolExecutor(fast.cores()) as pool:
+        list(pool.map(check, z.namelist()))
+
+
+def _without_lines(data):
+    """(a model file without the lines of its meshes, how many <vertex> and <triangle> lines they had)."""
+    kept, counts, at = [], [0, 0], 0
+    while True:
+        for k, (first, last, line) in enumerate(((b"<vertices>\n", b"</vertices>", b"<vertex "),
+                                                 (b"<triangles>\n", b"</triangles>", b"<triangle "))):
+            start = data.find(first, at)
+            end = data.find(last, start)
+            if start < 0 or end < 0:
+                return b"".join(kept + [data[at:]]), *counts
+            start += len(first)
+            kept.append(data[at:start])
+            counts[k] += data.count(line, start, end)
+            at = end
 
 
 def build(spec, stl_cache=None, dry_run=False):
